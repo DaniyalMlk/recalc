@@ -48,6 +48,12 @@ export interface Change {
   };
 }
 
+/** An operation in the journal, with the number it keeps for its lifetime. */
+interface Entry {
+  readonly id: number;
+  readonly change: Change;
+}
+
 /** How many operations a journal keeps by default. */
 export const DEFAULT_HISTORY_LIMIT = 200;
 
@@ -59,8 +65,9 @@ export const DEFAULT_HISTORY_LIMIT = 200;
  * no longer reachable and pretending otherwise makes redo unpredictable.
  */
 export class EditJournal {
-  private readonly past: Change[] = [];
-  private readonly future: Change[] = [];
+  private readonly past: Entry[] = [];
+  private readonly future: Entry[] = [];
+  private nextId = 1;
 
   constructor(private readonly limit: number = DEFAULT_HISTORY_LIMIT) {
     if (!Number.isInteger(limit) || limit < 1) {
@@ -77,7 +84,8 @@ export class EditJournal {
     ) {
       return;
     }
-    this.past.push(change);
+    this.past.push({ id: this.nextId, change });
+    this.nextId += 1;
     if (this.past.length > this.limit) this.past.shift();
     this.future.length = 0;
   }
@@ -92,12 +100,32 @@ export class EditJournal {
 
   /** What undo would reverse, for labelling a menu item. */
   get undoLabel(): string | null {
-    return this.past[this.past.length - 1]?.label ?? null;
+    return this.past[this.past.length - 1]?.change.label ?? null;
   }
 
   /** What redo would reapply. */
   get redoLabel(): string | null {
-    return this.future[this.future.length - 1]?.label ?? null;
+    return this.future[this.future.length - 1]?.change.label ?? null;
+  }
+
+  /**
+   * Which operation undo would reverse, as a number no other operation in
+   * this journal has had or will have, or `null` when there is none.
+   *
+   * Labels repeat — two column inserts are both "insert 1 column at B" — and
+   * stack depths are reused once an edit is undone and another made, so
+   * neither can tie something kept outside the journal to one operation.
+   * This can: an operation keeps its number through any amount of undoing
+   * and redoing, and a number is never handed out twice, not even after
+   * {@link clear}.
+   */
+  get undoId(): number | null {
+    return this.past[this.past.length - 1]?.id ?? null;
+  }
+
+  /** Which operation redo would reapply, numbered as {@link undoId} is. */
+  get redoId(): number | null {
+    return this.future[this.future.length - 1]?.id ?? null;
   }
 
   get depth(): number {
@@ -106,18 +134,18 @@ export class EditJournal {
 
   /** Take the most recent operation off the undo stack, for reversing. */
   takeUndo(): Change | null {
-    const change = this.past.pop();
-    if (change === undefined) return null;
-    this.future.push(change);
-    return change;
+    const entry = this.past.pop();
+    if (entry === undefined) return null;
+    this.future.push(entry);
+    return entry.change;
   }
 
   /** Take the most recently undone operation back, for reapplying. */
   takeRedo(): Change | null {
-    const change = this.future.pop();
-    if (change === undefined) return null;
-    this.past.push(change);
-    return change;
+    const entry = this.future.pop();
+    if (entry === undefined) return null;
+    this.past.push(entry);
+    return entry.change;
   }
 
   clear(): void {
