@@ -79,7 +79,12 @@ function sourceFiles(): string[] {
       else if (extname(path) === ".ts") found.push(path);
     }
   };
+  // The interface as well as the library. Several lines below are about what
+  // the browser interface cannot do, and a survey of `src` alone cannot see
+  // anything built there: the name box arrived in `web/src` and the line
+  // claiming it was missing stayed green until this walked that tree too.
   walk(join(ROOT, "src"));
+  walk(join(ROOT, "web", "src"));
   return found;
 }
 
@@ -324,10 +329,6 @@ const GAPS: readonly Gap[] = [
       noMemberNamed("RateStep", /curve|index|schedule/i) &&
       nothingNamed(/rateCurve|indexedRate|resetOffIndex|floatingIndex/i),
   },
-  {
-    anchor: "Names can only be defined from the library or the shell",
-    stillOpen: () => nothingNamed(/defineNameFromGrid|nameBox|newNameDialog/i),
-  },
 ];
 
 /** The bullets of the README's gap list, split on the leading dash. */
@@ -349,7 +350,15 @@ describe("the known-gaps list", () => {
     // empty inventory, so the inventory is asserted before any of them runs.
     expect(sourceFiles().length).toBeGreaterThan(60);
     expect(SURFACE.names.size).toBeGreaterThan(1500);
-    for (const certain of ["Workbook", "parseFormatCode", "steppedSchedule", "FormatTable"]) {
+    for (const certain of [
+      "Workbook",
+      "parseFormatCode",
+      "steppedSchedule",
+      "FormatTable",
+      // One from the interface, so a survey that stopped reading `web/src`
+      // fails here rather than reporting every interface gap as still open.
+      "highlightFormula",
+    ]) {
       expect(SURFACE.names).toContain(certain);
     }
     expect(nothingNamed(/steppedSchedule/)).toBe(false);
@@ -381,7 +390,7 @@ describe("the known-gaps list", () => {
     // the case the pairing cannot see: a line added to *both* places at
     // once, which is how a list of what is missing grows without anyone
     // deciding that it should.
-    expect(GAPS).toHaveLength(16);
+    expect(GAPS).toHaveLength(15);
   });
 
   it("says what each gap costs, rather than only naming it", () => {
