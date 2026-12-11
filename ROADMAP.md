@@ -950,3 +950,21 @@ tree green and the public API usable.
       phase closes was checked by a name search over `src` alone, and stayed
       green with the box built; the survey now asserts an interface name, so
       it cannot quietly stop reading the interface again
+
+## Phase 52 — Column widths in a document
+
+- [x] `columns` written by column letter in column order, and only when a
+      column has been resized, so a sheet nobody resized writes the bytes it
+      did before — checked against the previous writer's output, not assumed.
+      No version change, since a reader that predates the key loses a layout
+      and none of the model
+- [x] The reader refuses a width that is not a positive number and a key that
+      is not a column or not spelled as a writer spells one, by position
+- [x] Save and Open in the browser carry them; a column a document does not
+      list returns to the default
+- [x] The shell keeps the widths of a document it opened and writes them back
+      on `.save`, so an edit at the prompt does not cost a layout made in the
+      browser; another `.open` or a `.reset` drops them
+- [x] The known-gaps line rewritten to what a document still does not keep.
+      Its check had round-tripped an unresized sheet and passed with widths
+      carried; it now sets a width and requires it back
