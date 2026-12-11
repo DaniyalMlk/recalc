@@ -140,7 +140,15 @@
       </header>
 
       <div class="formulabar">
-        <div class="formulabar__address" id="address-box" aria-live="polite">A1</div>
+        <input
+          class="formulabar__address"
+          id="address-box"
+          type="text"
+          value="A1"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Name box: type an address or a name to go to it, or a new name for the selection"
+        />
         <div class="formulabar__editor">
           <pre class="formulabar__ink" id="formula-ink" aria-hidden="true"></pre>
           <input

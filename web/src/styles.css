@@ -291,24 +291,44 @@ body {
 
 .formulabar {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr) auto;
+  grid-template-columns: 128px minmax(0, 1fr) auto;
   align-items: stretch;
   height: 34px;
   background: var(--surface);
   border-bottom: 1px solid var(--rule);
 }
 
+/*
+ * The name box. An input, so it takes an address or a name, but at rest it
+ * should read as a label beside the bar rather than as a field asking to be
+ * filled: no border of its own, the bar's background, and the field look only
+ * once it has focus.
+ */
 .formulabar__address {
-  display: flex;
-  align-items: center;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
   padding: 0 12px;
   font-family: var(--mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-soft);
+  background: transparent;
+  border: 0;
   border-right: 1px solid var(--rule);
-  white-space: nowrap;
-  overflow: hidden;
+  border-radius: 0;
+  text-overflow: ellipsis;
+  outline: none;
+}
+
+.formulabar__address:hover {
+  background: var(--paper);
+}
+
+.formulabar__address:focus {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
 .formulabar__editor {

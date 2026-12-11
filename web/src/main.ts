@@ -18,7 +18,7 @@ const elements: AppElements = {
   formulaInput: need<HTMLInputElement>("formula-input"),
   formulaInk: need("formula-ink"),
   formulaNote: need("formula-note"),
-  addressBox: need("address-box"),
+  addressBox: need<HTMLInputElement>("address-box"),
   inspectorTitle: need("inspector-title"),
   inspectorKind: need("inspector-kind"),
   inspectorBody: need("inspector-body"),
