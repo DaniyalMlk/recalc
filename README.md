@@ -1308,7 +1308,10 @@ same to render. Arrow keys move, `Shift`+arrows extend, `Ctrl`+arrows jump to th
 edge of a block of content, `F2` opens a cell, and `Tab` walks a marked-out block
 without leaving it. Selecting a cell shows what it reads, what reads it, and the
 order the engine would recompute in; editing a formula outlines each reference on
-the grid in the colour it is shown in the formula bar.
+the grid in the colour it is shown in the formula bar. A defined name that stands
+for cells is outlined too, so editing `=NPV(DiscountRate,G8:G13)+G7` marks `B3`
+as well as the two blocks written out, and a name and the block it names share a
+colour.
 
 Editing works on blocks as well as cells. `Ctrl`+`D` and `Ctrl`+`R` fill a
 selection down and across, `Ctrl`+`C`/`X`/`V` copy, cut and paste one — with the
@@ -1740,9 +1743,6 @@ than a wait.
 - Names can only be defined from the library or the shell, not from the grid.
   There is no name box and no dialog, so a name is something a formula can use
   and the interface cannot create.
-- Reference highlighting outlines only references written out in the formula.
-  A name is underlined in the formula bar and resolved in the inspector, but
-  the cells behind it are not outlined on the grid.
 
 ## Releasing
 

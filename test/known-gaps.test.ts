@@ -57,6 +57,14 @@ import { openDocument, saveDocument } from "../web/src/core/document.js";
  * implicit intersection, a block entered over a range, a sort within a row —
  * and each would have to grow an API before it could be checked any other way.
  *
+ * It happened a second time. "Reference highlighting outlines only references
+ * written out" was checked by asking whether the precedents module mentioned
+ * `resolveName`, and outlining a name's cells arrived in the formula
+ * highlighter instead, which the check never read. With the feature built and
+ * tested, this file stayed green and would have kept the line. The behaviour
+ * had an entry point all along — `highlightFormula` on a formula using a name —
+ * so the check should have called it.
+ *
  * There is no exemption mechanism, deliberately.
  */
 
@@ -320,10 +328,6 @@ const GAPS: readonly Gap[] = [
     anchor: "Names can only be defined from the library or the shell",
     stillOpen: () => nothingNamed(/defineNameFromGrid|nameBox|newNameDialog/i),
   },
-  {
-    anchor: "Reference highlighting outlines only references written out",
-    stillOpen: () => fileLacks("src/engine/precedents.ts", /resolveName/),
-  },
 ];
 
 /** The bullets of the README's gap list, split on the leading dash. */
@@ -377,7 +381,7 @@ describe("the known-gaps list", () => {
     // the case the pairing cannot see: a line added to *both* places at
     // once, which is how a list of what is missing grows without anyone
     // deciding that it should.
-    expect(GAPS).toHaveLength(17);
+    expect(GAPS).toHaveLength(16);
   });
 
   it("says what each gap costs, rather than only naming it", () => {
