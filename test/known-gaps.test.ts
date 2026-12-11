@@ -246,7 +246,7 @@ const GAPS: readonly Gap[] = [
       refusesInput("=Sheet2!A1") && nothingNamed(/addSheet|sheetNamed|activeSheet/i),
   },
   {
-    anchor: "A document carries a model but not a session or a view",
+    anchor: "A document carries a model and its column widths but not a session",
     // Run through the browser's own open path, since that is where the line
     // says the gap shows. This entry used to say the browser could not write
     // or read a document at all, checked by searching three files for
@@ -255,20 +255,30 @@ const GAPS: readonly Gap[] = [
     // `saveDocument`, that search still came back empty and the gate passed
     // with the line false. So nothing here is a name search: the round trip
     // is performed, nothing is left to undo, and the document's fields are
-    // required to be exactly the five that carry no session and no widths.
+    // required to be exactly the ones that carry no session.
+    //
+    // That check then went stale the other way. It round-tripped a sheet
+    // nobody had resized, so when widths began to be written — and written
+    // only when there are some — its document still had five fields and it
+    // still passed, with the line saying widths were lost. So a width is set
+    // here, and has to come back, before the rest is asked.
     stillOpen: () => {
       const source = { workbook: new Workbook(), scenarios: new ScenarioSet() };
       source.workbook.setCells({ A1: "1", A2: "=A1*2" });
       source.workbook.setCell("A1", "2");
       const target = { workbook: new Workbook(), scenarios: new ScenarioSet() };
-      const opened = openDocument(target, saveDocument(source));
-      const fields = Object.keys(toDocument(source.workbook)).sort().join(",");
+      const opened = openDocument(target, saveDocument(source, { 1: 160 }));
+      const view = { columns: { B: 160 } };
+      const fields = Object.keys(toDocument(source.workbook, source.scenarios, view))
+        .sort()
+        .join(",");
       return (
         opened.ok &&
+        opened.widths[1] === 160 &&
         target.workbook.getValue("A2") === 4 &&
         target.workbook.undo() === false &&
         readDocument(writeDocument(source.workbook)).book.undo() === false &&
-        fields === "cells,formats,names,recalc,scenarios"
+        fields === "cells,columns,formats,names,recalc,scenarios"
       );
     },
   },
