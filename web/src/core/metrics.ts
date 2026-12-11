@@ -169,6 +169,33 @@ export class AxisMetrics {
     return { start, end: last + 1 };
   }
 
+  /**
+   * Open `count` indices at `at`, moving every explicit size at or after it
+   * along by `count`, as the sheet's cells move.
+   *
+   * The opened indices are at the default size. A size pushed past the last
+   * index is dropped, as a cell pushed off the sheet is.
+   */
+  insert(at: number, count: number): void {
+    this.assertSpan(at, count);
+    this.overrides = this.overrides
+      .map((entry) => (entry.index < at ? entry : { index: entry.index + count, size: entry.size }))
+      .filter((entry) => entry.index < this.count);
+    this.rebuild();
+  }
+
+  /**
+   * Remove `count` indices starting at `at`: their sizes go with them, and
+   * every explicit size after them moves back by `count`.
+   */
+  remove(at: number, count: number): void {
+    this.assertSpan(at, count);
+    this.overrides = this.overrides
+      .filter((entry) => entry.index < at || entry.index >= at + count)
+      .map((entry) => (entry.index < at ? entry : { index: entry.index - count, size: entry.size }));
+    this.rebuild();
+  }
+
   /** Serialise the explicit sizes, for persistence. */
   toJSON(): Record<number, number> {
     const out: Record<number, number> = {};
@@ -245,6 +272,13 @@ export class AxisMetrics {
   private assertIndex(index: number): void {
     if (!Number.isInteger(index) || index < 0 || index >= this.count) {
       throw new RangeError(`index ${index} is outside the axis`);
+    }
+  }
+
+  private assertSpan(at: number, count: number): void {
+    this.assertIndex(at);
+    if (!Number.isInteger(count) || count < 1) {
+      throw new RangeError(`count ${count} must be a positive whole number`);
     }
   }
 }

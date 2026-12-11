@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { adjustCoord } from "../src/engine/structure.js";
+import type { StructuralEdit } from "../src/engine/structure.js";
 import { AxisMetrics } from "../web/src/core/metrics.js";
 
 describe("AxisMetrics with no overrides", () => {
@@ -191,5 +193,70 @@ describe("AxisMetrics at spreadsheet scale", () => {
     expect(rows.offsetOf(500_001)).toBe(500_001 * 22 + 38);
     expect(rows.totalSize).toBe(1_048_576 * 22 + 38);
     expect(rows.indexAt(rows.offsetOf(900_000))).toBe(900_000);
+  });
+});
+
+describe("AxisMetrics through inserted and removed columns", () => {
+  /** Ten columns, five of them resized, at sizes that name their index. */
+  function axis(): AxisMetrics {
+    const metrics = new AxisMetrics(10, 100, 20);
+    for (const index of [0, 2, 3, 6, 9]) metrics.resize(index, 200 + index);
+    return metrics;
+  }
+
+  /**
+   * Where the engine moves a cell in column `index` through the edit, or
+   * `null` when it is deleted or pushed off a ten-column sheet.
+   */
+  function engineMoves(index: number, edit: StructuralEdit): number | null {
+    const moved = adjustCoord({ row: 0, col: index }, edit);
+    return moved === null || moved.col >= 10 ? null : moved.col;
+  }
+
+  const edits: StructuralEdit[] = [];
+  for (const operation of ["insert", "delete"] as const) {
+    for (let at = 0; at < 10; at += 1) {
+      for (const count of [1, 2, 4]) {
+        if (operation === "delete" && at + count > 10) continue;
+        edits.push({ axis: "column", operation, at, count });
+      }
+    }
+  }
+
+  it.each(edits)("moves every size where the engine moves its cells: %o", (edit) => {
+    const metrics = axis();
+    if (edit.operation === "insert") metrics.insert(edit.at, edit.count);
+    else metrics.remove(edit.at, edit.count);
+
+    const expected: Record<number, number> = {};
+    for (const [index, size] of Object.entries(axis().toJSON())) {
+      const target = engineMoves(Number(index), edit);
+      if (target !== null) expected[target] = size;
+    }
+    expect(metrics.toJSON()).toEqual(expected);
+
+    // And the positions follow the sizes, rather than being left as they were.
+    let offset = 0;
+    for (let index = 0; index < 10; index += 1) {
+      expect(metrics.offsetOf(index)).toBe(offset);
+      offset += metrics.sizeOf(index);
+    }
+  });
+
+  it("opens inserted columns at the default size", () => {
+    const metrics = axis();
+    metrics.insert(2, 2);
+    expect(metrics.sizeOf(2)).toBe(100);
+    expect(metrics.sizeOf(3)).toBe(100);
+    expect(metrics.sizeOf(4)).toBe(202);
+  });
+
+  it("refuses a span that does not start on the axis or has no length", () => {
+    const metrics = axis();
+    expect(() => metrics.insert(10, 1)).toThrow(RangeError);
+    expect(() => metrics.insert(-1, 1)).toThrow(RangeError);
+    expect(() => metrics.remove(0, 0)).toThrow(RangeError);
+    expect(() => metrics.remove(0, 1.5)).toThrow(RangeError);
+    expect(metrics.toJSON()).toEqual(axis().toJSON());
   });
 });
