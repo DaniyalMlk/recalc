@@ -945,8 +945,9 @@ export class App {
   /**
    * Put a document up in place of the sheet.
    *
-   * Column widths are reset rather than kept, because they belong to the sheet
-   * being replaced and a document does not carry any. A refused file changes
+   * Column widths come from the document, and a column it does not list goes
+   * back to the default rather than keeping the width it had in the sheet
+   * being replaced. A refused file changes
    * nothing but the status line: the reason it was refused is the useful
    * thing to show, and the sheet that was open is still worth having.
    */
@@ -957,7 +958,7 @@ export class App {
       this.updateStatus();
       return;
     }
-    this.cols.resetAll();
+    this.cols.load(opened.widths);
     this.setCopied(null);
     this.whatIf.refresh();
     this.el.sheetName.textContent = name.replace(/\.json$/i, "");
@@ -978,7 +979,7 @@ export class App {
    * This is the one that comes back as the same model.
    */
   private downloadDocument(): void {
-    const text = saveDocument(this.sheetModel);
+    const text = saveDocument(this.sheetModel, this.cols.toJSON());
     const url = URL.createObjectURL(
       new Blob([text], { type: "application/json;charset=utf-8" }),
     );

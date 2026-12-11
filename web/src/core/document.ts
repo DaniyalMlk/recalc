@@ -5,7 +5,8 @@ import {
   readDocument,
   writeDocument,
 } from "../../../src/io/document.js";
-import type { Model } from "../../../src/io/document.js";
+import type { DocumentView, Model } from "../../../src/io/document.js";
+import { columnToLabel, labelToColumn } from "../../../src/engine/reference.js";
 
 /**
  * Putting a different model in front of the browser, and writing one down.
@@ -76,12 +77,38 @@ export function replaceSheet(sheet: Sheet, model: Model | null): void {
   workbook.clearHistory();
 }
 
+/**
+ * Column widths as the grid keeps them, by column index, in pixels: what
+ * `AxisMetrics.toJSON` gives and `AxisMetrics.load` takes.
+ */
+export type ColumnWidths = Readonly<Record<number, number>>;
+
+/** The grid's widths as a document writes them, by column letter. */
+export function viewFromWidths(widths: ColumnWidths): DocumentView {
+  const columns: Record<string, number> = {};
+  for (const [index, width] of Object.entries(widths)) {
+    columns[columnToLabel(Number(index))] = width;
+  }
+  return { columns };
+}
+
+/** A document's widths as the grid loads them, by column index. */
+export function widthsFromView(view: DocumentView): ColumnWidths {
+  const widths: Record<number, number> = {};
+  for (const [label, width] of Object.entries(view.columns)) {
+    widths[labelToColumn(label)] = width;
+  }
+  return widths;
+}
+
 export type Opened =
   | {
       readonly ok: true;
       readonly cells: number;
       readonly names: number;
       readonly scenarios: number;
+      /** The widths the document was saved at, for the grid to load. */
+      readonly widths: ColumnWidths;
     }
   | { readonly ok: false; readonly message: string };
 
@@ -108,12 +135,16 @@ export function openDocument(sheet: Sheet, text: string): Opened {
     cells: sheet.workbook.cellCount,
     names: sheet.workbook.names().length,
     scenarios: sheet.scenarios.size,
+    widths: widthsFromView(model.view),
   };
 }
 
-/** The document for the sheet: the same bytes `.save` writes in the shell. */
-export function saveDocument(sheet: Sheet): string {
-  return writeDocument(sheet.workbook, sheet.scenarios);
+/**
+ * The document for the sheet: the same bytes `.save` writes in the shell,
+ * with the grid's column widths when any column has been resized.
+ */
+export function saveDocument(sheet: Sheet, widths: ColumnWidths = {}): string {
+  return writeDocument(sheet.workbook, sheet.scenarios, viewFromWidths(widths));
 }
 
 /**
