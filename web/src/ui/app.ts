@@ -33,6 +33,7 @@ import { charsForWidth, displayValue } from "../core/display.js";
 import { probeCellMetrics } from "./metrics-probe.js";
 import type { CellMetrics } from "./metrics-probe.js";
 import { highlightFormula } from "../core/highlight.js";
+import { interpretNameBox, nameForRect } from "../core/name-box.js";
 import type { Highlight } from "../core/highlight.js";
 import { AxisMetrics } from "../core/metrics.js";
 import { Selection } from "../core/selection.js";
@@ -115,7 +116,7 @@ export interface AppElements {
   readonly formulaInput: HTMLInputElement;
   readonly formulaInk: HTMLElement;
   readonly formulaNote: HTMLElement;
-  readonly addressBox: HTMLElement;
+  readonly addressBox: HTMLInputElement;
   readonly inspectorTitle: HTMLElement;
   readonly inspectorKind: HTMLElement;
   readonly inspectorBody: HTMLElement;
@@ -232,6 +233,7 @@ export class App {
 
     this.bindKeyboard();
     this.bindEditors();
+    this.bindNameBox();
     this.bindActions();
     this.bindInterchange();
     this.bindPanels();
@@ -342,7 +344,11 @@ export class App {
     this.grid.setSelection(this.selection.rect, active);
     this.grid.setSpill(this.spillRect(address));
     this.grid.reveal(reveal);
-    this.el.addressBox.textContent = this.describeSelection(address);
+    // Not while someone is typing in it: a selection change underneath would
+    // throw their text away mid-word.
+    if (document.activeElement !== this.el.addressBox) {
+      this.el.addressBox.value = this.describeSelection(address);
+    }
 
     if (this.editing === null) {
       // A spilled cell has no input; showing the anchor's formula in the bar
@@ -382,6 +388,10 @@ export class App {
 
   private describeSelection(address: string): string {
     const rect = this.selection.rect;
+    // A block that has a name is shown by it, which is how selecting `G7:G13`
+    // tells someone it is already called CASHFLOW.
+    const name = nameForRect(rect, this.workbook.names());
+    if (name !== null) return name;
     if (this.selection.isSingle) return address;
     const rows = rect.bottom - rect.top + 1;
     const cols = rect.right - rect.left + 1;
@@ -1172,6 +1182,80 @@ export class App {
 
     this.el.cellInput.addEventListener("blur", onEditorBlur);
     this.el.formulaInput.addEventListener("blur", onEditorBlur);
+  }
+
+  /**
+   * The box at the left of the formula bar: an address or a name goes there,
+   * a new name names the selection. What the text means is decided by
+   * `interpretNameBox`; this only carries the answer out.
+   */
+  private bindNameBox(): void {
+    const box = this.el.addressBox;
+    const restore = (): void => {
+      box.value = this.describeSelection(this.address(this.selection.active));
+    };
+
+    box.addEventListener("focus", () => {
+      this.commitEdit();
+      box.select();
+    });
+    box.addEventListener("blur", restore);
+    box.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        restore();
+        this.setNote("", "info");
+        this.el.body.focus();
+        return;
+      }
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      this.applyNameBox(box.value);
+    });
+  }
+
+  private applyNameBox(text: string): void {
+    const action = interpretNameBox(
+      text,
+      this.selection.rect,
+      { rows: SHEET_ROWS, cols: SHEET_COLS },
+      this.lookupName,
+    );
+    switch (action.kind) {
+      case "none":
+        break;
+      case "select": {
+        const { rect } = action;
+        const from = { row: rect.top, col: rect.left };
+        this.selection.selectRect(from, { row: rect.bottom, col: rect.right });
+        this.lastRecalc = action.name === null ? "" : `went to ${action.name}`;
+        break;
+      }
+      case "define":
+        try {
+          this.workbook.defineName(action.name, action.target);
+        } catch (error) {
+          this.refuseNameBox(error instanceof Error ? error.message : String(error));
+          return;
+        }
+        this.lastRecalc = `named ${action.target} ${action.name}`;
+        this.inspector.render(this.workbook, this.selection.active);
+        break;
+      case "refuse":
+        this.refuseNameBox(action.message);
+        return;
+    }
+    // Focus goes back to the grid first, so the box is no longer the active
+    // element when the selection is redrawn and takes the new label.
+    this.el.body.focus();
+    this.grid.render();
+    this.syncSelection(this.selection.active);
+  }
+
+  /** Say why, and leave the text in the box selected to be typed over. */
+  private refuseNameBox(message: string): void {
+    this.setNote(message, "error");
+    this.el.addressBox.select();
   }
 
   private bindKeyboard(): void {

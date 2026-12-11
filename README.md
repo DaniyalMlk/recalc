@@ -1313,6 +1313,15 @@ for cells is outlined too, so editing `=NPV(DiscountRate,G8:G13)+G7` marks `B3`
 as well as the two blocks written out, and a name and the block it names share a
 colour.
 
+The box at the left of the formula bar is a name box. Type an address or a
+defined name and press `Enter` to go there; type a new name to give it to the
+selected cells, as one step `Ctrl`+`Z` takes back. Typing a name that already
+exists goes to it rather than moving it, so jumping to a name from somewhere
+else never redefines it. Whatever the box cannot use — `TRUE`, `2nd`, a cell
+past the edge of the sheet, a constant with no cells — is refused beside the bar
+with the reason, and when the selection is exactly a named block the box shows
+the name instead of the address.
+
 Editing works on blocks as well as cells. `Ctrl`+`D` and `Ctrl`+`R` fill a
 selection down and across, `Ctrl`+`C`/`X`/`V` copy, cut and paste one — with the
 references translated by the distance moved, and the copied block outlined until
@@ -1740,9 +1749,6 @@ than a wait.
   off an index and nothing reads a rate curve, so a loan whose rate follows a
   published series has to have that series turned into steps first, and a
   schedule cannot be re-run against a different curve.
-- Names can only be defined from the library or the shell, not from the grid.
-  There is no name box and no dialog, so a name is something a formula can use
-  and the interface cannot create.
 
 ## Releasing
 
