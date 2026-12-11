@@ -1223,6 +1223,23 @@ setting whatever landed at `B7` afterwards. `ScenarioSet.adjust` moves them by
 the same rule the formulas and names move by, and the shell calls it on every
 structural edit.
 
+Undo has to move them back, and for a long time it did not: it put the sheet
+back and left the scenarios where the edit had sent them, so after an undone
+`.insertrow 1 2` a scenario on the price still pointed two rows down and
+`.apply` wrote the price into the cost cell. Moving them back by the opposite
+edit would not be enough either — undoing a delete has to restore the
+assumptions the delete dropped. So `StructuralHistory` captures what is beside
+the sheet before and after each structural edit, files the capture under the
+number of the undo entry the edit made (`Workbook.undoId`), and puts it back
+when undo or redo reaches that entry. Labels and stack depths repeat; the
+number does not, so a capture is never restored over a different edit.
+
+```js
+const history = new StructuralHistory(() => [scenariosBeside(() => scenarios)]);
+history.apply(book, { axis: "row", operation: "insert", at: 0, count: 2 });
+history.undo(book); // the sheet and the scenarios are both back
+```
+
 ## Saving a model
 
 CSV carries the *values* of one rectangle. Everything that makes a sheet a
@@ -1402,8 +1419,10 @@ a cell to read a value off the grid has not asked for their form to be
 rewritten, and a panel that helpfully undid their typing would be worse than
 one that did nothing at all.
 
-Structural edits made from the grid move the scenarios with the sheet, the same
-way the shell does.
+Structural edits made from the grid move the scenarios and the column widths
+with the sheet, and undo and redo move them back and forth with it, through the
+same structural history the shell uses. An inserted column opens at the default
+width; a deleted one takes its width with it, and gets it back on undo.
 
 ## Using it from the shell
 
