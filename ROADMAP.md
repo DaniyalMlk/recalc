@@ -917,3 +917,19 @@ tree green and the public API usable.
 - [x] The front page's first example run from the package root, which found
       `lastRecalculated` quoted as 4 where the edit evaluates 5 — the edited
       cell and its four dependents
+
+## Phase 50 — A name's cells outlined while its formula is edited
+
+- [x] `highlightFormula` takes a name lookup, and a name bound to a cell or a
+      range becomes a highlighted reference carrying the name it came through.
+      A constant name, a word that names nothing and a name written as a call
+      are left as they were
+- [x] The palette slot keyed on the cells rather than the spelling, so
+      `Revenue` and the `B2:B13` it names share a colour, as `$A$1` and `A1`
+      already did
+- [x] The app looks names up at each keystroke, so a name defined, redefined
+      or removed changes the outline at once; in the formula bar a resolved
+      name keeps its underline and takes its block's colour
+- [x] The known-gaps line taken out. Its check searched the precedents module
+      for `resolveName`, and stayed green with the feature built in the
+      highlighter, so it would have kept the line
