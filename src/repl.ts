@@ -34,8 +34,8 @@ import {
 import { ScenarioSet } from "./analysis/scenarios.js";
 import type { Ink } from "./analysis/commands.js";
 import { exportCsv, importCsv } from "./io/csv.js";
-import { DocumentError, readDocument, writeDocument } from "./io/document.js";
-import type { Model } from "./io/document.js";
+import { DocumentError, EMPTY_VIEW, readDocument, writeDocument } from "./io/document.js";
+import type { DocumentView, Model } from "./io/document.js";
 
 // Written as an escape sequence so the source stays plain text.
 const ESC = "\u001b[";
@@ -283,6 +283,15 @@ export class ReplSession {
    */
   private scenarios = new ScenarioSet();
 
+  /**
+   * The column widths of the document last opened.
+   *
+   * The shell draws no columns, so it cannot change them, but it must not
+   * lose them either: a model laid out in the browser, opened here, edited and
+   * saved, should still open at its widths.
+   */
+  private view: DocumentView = EMPTY_VIEW;
+
   /** Signals that the caller should exit; `handle` never exits by itself. */
   static readonly QUIT = Symbol("quit");
 
@@ -301,6 +310,7 @@ export class ReplSession {
         this.clipboard = null;
         this.scenarios =
           model === null ? new ScenarioSet() : model.scenarios;
+        this.view = model === null ? EMPTY_VIEW : model.view;
       },
       this.files,
       {
@@ -310,6 +320,7 @@ export class ReplSession {
         },
       },
       this.scenarios,
+      this.view,
     );
   }
 
@@ -466,6 +477,7 @@ function handle(
   files: FileAccess | null = null,
   clipboard: ClipboardSlot | null = null,
   scenarios: ScenarioSet | null = null,
+  view: DocumentView = EMPTY_VIEW,
 ): string | typeof ReplSession.QUIT | null {
   if (line === ".quit" || line === ".exit") {
     return ReplSession.QUIT;
@@ -801,7 +813,7 @@ function handle(
     if (path === undefined) return paint(RED, "  usage: .save model.json");
     let text: string;
     try {
-      text = writeDocument(book, scenarios ?? undefined);
+      text = writeDocument(book, scenarios ?? undefined, view);
     } catch (error) {
       if (error instanceof DocumentError) return paint(RED, `  ${error.message}`);
       throw error;
