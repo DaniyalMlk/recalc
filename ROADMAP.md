@@ -933,3 +933,20 @@ tree green and the public API usable.
 - [x] The known-gaps line taken out. Its check searched the precedents module
       for `resolveName`, and stayed green with the feature built in the
       highlighter, so it would have kept the line
+
+## Phase 51 — A name box
+
+- [x] What text typed into the box asks for, decided in a module with no DOM:
+      an address goes there, an existing name goes to its cells, a new name
+      names the selection, and anything else is refused with a reason —
+      the book's own for an invalid name, and the sheet's last cell for an
+      address past the edge
+- [x] An existing name typed into the box goes to it and never moves it,
+      since otherwise every jump to a name from elsewhere would redefine it
+- [x] The box shows a block's name when the selection is exactly that
+      block, and is not overwritten while it has focus
+- [x] Naming is one undoable step, and the name is usable in a formula at once
+- [x] The known-gaps survey walks `web/src` as well as `src`. The line this
+      phase closes was checked by a name search over `src` alone, and stayed
+      green with the box built; the survey now asserts an interface name, so
+      it cannot quietly stop reading the interface again
