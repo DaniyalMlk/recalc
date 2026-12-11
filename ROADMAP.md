@@ -968,3 +968,21 @@ tree green and the public API usable.
 - [x] The known-gaps line rewritten to what a document still does not keep.
       Its check had round-tripped an unresized sheet and passed with widths
       carried; it now sets a width and requires it back
+
+## Phase 53 — What is beside the sheet follows undo
+
+- [x] Each journal entry numbered, and `Workbook.undoId` / `redoId` name the
+      entry the next undo or redo acts on. Labels repeat and depths are
+      reused; the number is never handed out twice, not even after the
+      history is cleared
+- [x] `StructuralHistory` captures what is beside the sheet before and after a
+      structural edit, files it under that number, and restores it on undo
+      and redo — exact for a delete, where the opposite insert could not bring
+      back an assumption the delete dropped. Nothing is filed for an edit the
+      book did not record
+- [x] The shell and the browser both go through it. An undone inserted row
+      had left a scenario two rows down, and applying it wrote the price into
+      the cost cell
+- [x] Column widths move with inserted and deleted columns, checked against
+      the engine's own `adjustCoord` at every position on a ten-column axis,
+      and follow undo and redo with the scenarios

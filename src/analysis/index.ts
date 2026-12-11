@@ -50,6 +50,8 @@ export type {
 } from "./amortisation.js";
 
 export { ScenarioError, ScenarioSet } from "./scenarios.js";
+export { StructuralHistory, scenariosBeside } from "./beside.js";
+export type { BesideTheSheet } from "./beside.js";
 export type {
   ApplyResult,
   Assumption,

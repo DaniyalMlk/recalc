@@ -308,6 +308,24 @@ export class Workbook {
   }
 
   /**
+   * Which operation undo would reverse, as a number unique to it, or `null`.
+   *
+   * For whatever is kept beside the sheet rather than in it — scenarios, an
+   * interface's column widths — and has to be put back when the operation
+   * that moved it is undone. Read it before and after an edit: if it changed,
+   * the edit was recorded and this is its number; if not, the edit changed
+   * nothing and there is nothing to undo.
+   */
+  get undoId(): number | null {
+    return this.journal.undoId;
+  }
+
+  /** Which operation redo would reapply, numbered as {@link undoId} is. */
+  get redoId(): number | null {
+    return this.journal.redoId;
+  }
+
+  /**
    * Reverse the most recent operation. Returns false when there is none.
    *
    * The journal holds inputs, so undo restores what was typed and lets the

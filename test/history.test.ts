@@ -328,3 +328,77 @@ describe("undo and redo on a workbook", () => {
     expect(book.getValue("A1")).toBe(1);
   });
 });
+
+describe("the number of the operation undo or redo would act on", () => {
+  it("is null on a fresh book, and for redo until something is undone", () => {
+    const book = new Workbook();
+    expect(book.undoId).toBeNull();
+    expect(book.redoId).toBeNull();
+    book.setCell("A1", "1");
+    expect(book.undoId).not.toBeNull();
+    expect(book.redoId).toBeNull();
+  });
+
+  it("follows an operation from the undo side to the redo side and back", () => {
+    const book = new Workbook();
+    book.setCell("A1", "1");
+    const first = book.undoId;
+    book.setCell("A1", "2");
+    const second = book.undoId;
+    expect(second).not.toBe(first);
+
+    book.undo();
+    expect(book.redoId).toBe(second);
+    expect(book.undoId).toBe(first);
+    book.redo();
+    expect(book.undoId).toBe(second);
+    expect(book.redoId).toBeNull();
+  });
+
+  it("is not changed by an edit that changed nothing", () => {
+    // How a caller tells that a structural edit was recorded at all: an
+    // insert past the last occupied column moves nothing and is not kept.
+    const book = new Workbook();
+    book.setCell("A1", "1");
+    const before = book.undoId;
+    book.insertColumns(5, 1);
+    expect(book.undoId).toBe(before);
+    book.insertColumns(0, 1);
+    expect(book.undoId).not.toBe(before);
+  });
+
+  it("is never handed out twice, though labels and depths repeat", () => {
+    const book = new Workbook();
+    book.setCell("B1", "1");
+    const seen = new Set<number | null>();
+    const labels = new Set<string | null>();
+    for (let round = 0; round < 5; round += 1) {
+      // The same edit, at the same depth, with the same label, each time.
+      book.insertColumns(0, 1);
+      labels.add(book.undoLabel);
+      seen.add(book.undoId);
+      book.undo();
+    }
+    expect(labels.size).toBe(1);
+    expect(seen.size).toBe(5);
+    expect(seen.has(null)).toBe(false);
+
+    book.clearHistory();
+    book.insertColumns(0, 1);
+    expect(seen.has(book.undoId)).toBe(false);
+  });
+
+  it("survives the oldest operations falling off the end of the history", () => {
+    const book = new Workbook();
+    const ids: (number | null)[] = [];
+    for (let n = 0; n < 205; n += 1) {
+      book.setCell("A1", String(n));
+      ids.push(book.undoId);
+    }
+    expect(new Set(ids).size).toBe(205);
+    // Undoing walks back through the newest, in order.
+    book.undo();
+    expect(book.undoId).toBe(ids[203]);
+    expect(book.redoId).toBe(ids[204]);
+  });
+});

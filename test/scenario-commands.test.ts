@@ -319,6 +319,40 @@ describe("scenarios in the shell", () => {
     expect(repl.scenarioSet.get("Down")?.assumptions[0]?.address).toBe("C1");
   });
 
+  it("moves scenarios back when the insert is undone, and on again when redone", () => {
+    // Before this was routed through the structural history, the undo put
+    // the sheet back and left the scenario on B3: applying it then wrote 25
+    // over B3's 18 and left the price at 30.
+    const repl = session();
+    repl.handle(".scenario Down = B1=25, B2=700");
+    repl.handle(".insertrow 1 2");
+    expect(repl.handle(".undo")).toBe("  undid insert 2 rows at 1");
+    expect(repl.scenarioSet.get("Down")?.assumptions).toEqual([
+      { address: "B1", input: "25" },
+      { address: "B2", input: "700" },
+    ]);
+    repl.handle(".redo");
+    expect(repl.scenarioSet.get("Down")?.assumptions[0]?.address).toBe("B3");
+    repl.handle(".undo");
+
+    repl.handle(".apply Down");
+    expect(repl.workbook.getValue("B1")).toBe(25);
+    expect(repl.workbook.getValue("B3")).toBe(18);
+    expect(repl.workbook.getValue("B7")).toBe((25 - 18) * 700 - 8000);
+  });
+
+  it("gets back an assumption a deleted column took with it", () => {
+    const repl = session();
+    repl.handle(".scenario Down = B1=25, C1=9");
+    repl.handle(".deletecol B");
+    expect(repl.scenarioSet.get("Down")?.assumptions).toEqual([{ address: "B1", input: "9" }]);
+    repl.handle(".undo");
+    expect(repl.scenarioSet.get("Down")?.assumptions).toEqual([
+      { address: "B1", input: "25" },
+      { address: "C1", input: "9" },
+    ]);
+  });
+
   it("forgets scenarios on reset", () => {
     const repl = session();
     repl.handle(".scenario Down = B1=25");
