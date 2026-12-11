@@ -8,11 +8,15 @@ import {
   openDocument,
   replaceSheet,
   saveDocument,
+  viewFromWidths,
+  widthsFromView,
 } from "../web/src/core/document.js";
+import { AxisMetrics } from "../web/src/core/metrics.js";
 import type { Sheet } from "../web/src/core/document.js";
 import {
   SAMPLE_FORMATS,
   SAMPLE_NAMES,
+  SAMPLE_WIDTHS,
   SAMPLE_SHEET,
   sampleFormulas,
 } from "../web/src/sample.js";
@@ -168,5 +172,61 @@ describe("the name a saved document is given", () => {
     ["empty sheet", "empty-sheet.json"],
   ])("%j saves as %j", (title, file) => {
     expect(documentFileName(title)).toBe(file);
+  });
+});
+
+describe("column widths through Save and Open", () => {
+  /** The grid's column axis, as the app builds it. */
+  const axis = (): AxisMetrics => new AxisMetrics(64, 104, 40);
+
+  it("opens a saved sheet at the widths it was saved at", () => {
+    const cols = axis();
+    for (const [col, width] of Object.entries(SAMPLE_WIDTHS)) {
+      cols.resize(Number(col), width);
+    }
+    const text = saveDocument(example(), cols.toJSON());
+
+    const opened = openDocument(cluttered(), text);
+    if (!opened.ok) throw new Error(opened.message);
+    const reopened = axis();
+    reopened.load(opened.widths);
+    for (let col = 0; col < 64; col += 1) {
+      expect(reopened.sizeOf(col), `column ${col}`).toBe(cols.sizeOf(col));
+    }
+    expect(reopened.resizedCount).toBe(Object.keys(SAMPLE_WIDTHS).length);
+  });
+
+  it("writes the shell's bytes for a sheet nobody resized", () => {
+    // The browser and the shell write one format, so an unresized sheet from
+    // either is the same file.
+    const sheet = example();
+    expect(saveDocument(sheet, axis().toJSON())).toBe(
+      writeDocument(sheet.workbook, sheet.scenarios),
+    );
+    expect(saveDocument(sheet)).not.toContain("columns");
+  });
+
+  it("opens a document with no widths at the default for every column", () => {
+    const opened = openDocument(cluttered(), writeDocument(example().workbook));
+    if (!opened.ok) throw new Error(opened.message);
+    expect(opened.widths).toEqual({});
+  });
+
+  it("refuses a document whose widths are malformed, and changes nothing", () => {
+    const sheet = cluttered();
+    const before = writeDocument(sheet.workbook, sheet.scenarios);
+    const text = JSON.stringify({ ...JSON.parse(saveDocument(example())), columns: { B: -1 } });
+    expect(openDocument(sheet, text)).toEqual({
+      ok: false,
+      message: "columns.B must be a positive number of pixels",
+    });
+    expect(writeDocument(sheet.workbook, sheet.scenarios)).toBe(before);
+  });
+
+  it("translates between the grid's indices and a document's letters", () => {
+    const widths = { 0: 180, 25: 70, 26: 90, 63: 50 };
+    const view = viewFromWidths(widths);
+    expect(view).toEqual({ columns: { A: 180, Z: 70, AA: 90, BL: 50 } });
+    expect(widthsFromView(view)).toEqual(widths);
   });
 });

@@ -1281,6 +1281,20 @@ tell `true` from `"true"` and renders an error as `[object Object]`.
 meeting a document from a later writer refuses it rather than handing back a
 sheet quietly missing whatever the new version added.
 
+One thing beyond the model is carried too: **column widths**, under `columns`,
+keyed by column letter in column order. They are the part of a layout a file is
+expected to keep, and the undo history and the clipboard are not. They are
+written only when a column has been resized, so a sheet nobody resized writes
+exactly the bytes it did before widths existed. That is also why they did not
+need a new version: a reader that predates them ignores the key and loses a
+layout, not any of the model. The shell draws no columns, but it keeps the
+widths of a document it opened and writes them back on `.save`.
+
+```js
+writeDocument(book, scenarios, { columns: { A: 180, B: 96 } });
+readDocument(text).view; // { columns: { A: 180, B: 96 } }
+```
+
 Spilled cells are not written. A spilled block is a consequence of its anchor's
 formula, so writing the filled cells as cells of their own would read back as a
 sheet of literals with a spill underneath them.
@@ -1346,14 +1360,14 @@ disagree ticks nothing. A format's `[Red]` section is honoured on the grid, so
 a negative in an accounting format arrives in parentheses and in red.
 
 **Save** writes the whole model as a document, byte for byte what `.save`
-writes in the shell: the cells as typed, the formats, the names and the
-scenarios. **Open** reads one back, from the file picker or by dropping a
+writes in the shell: the cells as typed, the formats, the names, the
+scenarios, and the width of every column that has been resized. **Open** reads one back, from the file picker or by dropping a
 `.json` file on the grid (a dropped `.csv` is still imported at the selected
 cell). Opening replaces the sheet rather than reading into it, and it reads the
 whole file before touching anything, so a file that turns out not to be a
 document, or to be one from a later version, leaves the open sheet as it was
-and says why on the status line. Column widths are not part of a document and
-reset on open.
+and says why on the status line. Widths come back with the document, and a
+column it does not list returns to the default.
 
 Clear, Load example and Open all go through one replace step, which takes the
 scenarios with the sheet. Before it existed, a scenario captured over the
@@ -1726,10 +1740,10 @@ than a wait.
   its assumptions on one tab and its output on another has to lay both on the
   same grid and keep them apart by hand, and a reference carrying a sheet name
   does not parse: `=Sheet2!A1` stops at the `!`.
-- A document carries a model but not a session or a view: the undo history,
-  the clipboard and the column widths are not in it. A model saved from the
-  browser and opened again computes the same values in the same formats, but
-  comes back at default widths with nothing to undo.
+- A document carries a model and its column widths but not a session: the
+  undo history and the clipboard are not in it. A model saved from the browser
+  and opened again computes the same values in the same formats at the same
+  widths, but has nothing to undo and nothing to paste.
 - A fraction code cannot be combined with a decimal point or a scientific
   exponent in the same section; both are refused with an offset, in either
   order. There is no reading of `0.0 ?/?` that is not already a fraction.

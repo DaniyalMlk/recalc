@@ -1,7 +1,7 @@
 import { ScenarioSet } from "../analysis/scenarios.js";
 import { ERROR_CODES, err, isFormulaError } from "../engine/errors.js";
 import type { ErrorCode } from "../engine/errors.js";
-import { parseA1 } from "../engine/reference.js";
+import { columnToLabel, labelToColumn, parseA1 } from "../engine/reference.js";
 import type { Value } from "../engine/value.js";
 import { Workbook } from "../engine/workbook.js";
 
@@ -36,6 +36,14 @@ import { Workbook } from "../engine/workbook.js";
  * - **The version** so that a reader meeting a document from a later writer
  *   refuses it instead of guessing. A format that silently half-reads an
  *   unknown version is worse than one that cannot read it at all.
+ *
+ * One thing that is not the model is carried as well: **column widths**. They
+ * are the part of a view a file is expected to keep — a sheet laid out for
+ * reading reopens unreadable without them — and nothing else about a session
+ * is. The undo history and the clipboard stay out. Widths are written only
+ * when there are some, under `columns`, so a sheet nobody resized writes the
+ * bytes it always did; and since a reader that predates them ignores the key
+ * and loses only a layout, they did not need a new version.
  *
  * Spilled cells are not written. A spilled block is a consequence of its
  * anchor's formula, and writing the filled cells as cells of their own would
@@ -80,12 +88,26 @@ export interface RecalcDocument {
   readonly formats: readonly StoredFormat[];
   readonly names: readonly StoredName[];
   readonly scenarios: readonly StoredScenario[];
+  /** Column widths by column letter, present only when there is one. */
+  readonly columns?: Readonly<Record<string, number>>;
 }
 
-/** A sheet and the scenarios over it: what a document is a document of. */
+/**
+ * What a document keeps of how a sheet was laid out: column widths in pixels,
+ * keyed by column letter. A column not listed is at the default width.
+ */
+export interface DocumentView {
+  readonly columns: Readonly<Record<string, number>>;
+}
+
+/** A view with nothing resized. */
+export const EMPTY_VIEW: DocumentView = Object.freeze({ columns: Object.freeze({}) });
+
+/** A sheet, the scenarios over it, and its layout: what a document holds. */
 export interface Model {
   readonly book: Workbook;
   readonly scenarios: ScenarioSet;
+  readonly view: DocumentView;
 }
 
 /** Thrown when text or data cannot be read as a document. */
@@ -149,7 +171,9 @@ function loadValue(stored: unknown, where: string): Value {
 export function toDocument(
   book: Workbook,
   scenarios: ScenarioSet = new ScenarioSet(),
+  view: DocumentView = EMPTY_VIEW,
 ): RecalcDocument {
+  const columns = storeColumns(view);
   const inputs = book.toInputMap();
   const addresses = Object.keys(inputs).sort((a, b) => {
     const left = parseA1(a);
@@ -169,7 +193,7 @@ export function toDocument(
       : { name: entry.name, kind: "reference" as const, target: entry.target },
   );
 
-  return {
+  const document: RecalcDocument = {
     recalc: DOCUMENT_VERSION,
     cells,
     formats: book.formatEntries(),
@@ -182,14 +206,57 @@ export function toDocument(
       })),
     })),
   };
+  return columns === null ? document : { ...document, columns };
 }
 
 /** A document as text: JSON, two-space indented, newline-terminated. */
 export function writeDocument(
   book: Workbook,
   scenarios?: ScenarioSet,
+  view?: DocumentView,
 ): string {
-  return `${JSON.stringify(toDocument(book, scenarios), null, 2)}\n`;
+  return `${JSON.stringify(toDocument(book, scenarios, view), null, 2)}\n`;
+}
+
+/**
+ * The widths as a document writes them: column letters in upper case, in
+ * column order — `Z` before `AA`, which a plain sort of the letters gets
+ * wrong — or `null` when there are none, so that the key is left out.
+ */
+function storeColumns(view: DocumentView): Record<string, number> | null {
+  const entries = Object.entries(view.columns).map(([label, width]) => {
+    const column = columnOf(label, `columns.${label}`);
+    return [column, widthOf(width, `columns.${label}`)] as const;
+  });
+  if (entries.length === 0) return null;
+  entries.sort((a, b) => a[0] - b[0]);
+  const columns: Record<string, number> = {};
+  for (const [column, width] of entries) {
+    const label = columnToLabel(column);
+    if (label in columns) {
+      throw new DocumentError(`columns.${label} is given more than one width`);
+    }
+    columns[label] = width;
+  }
+  return columns;
+}
+
+function columnOf(label: string, where: string): number {
+  if (!/^[A-Za-z]+$/.test(label)) {
+    throw new DocumentError(`${where}: ${label} is not a column`);
+  }
+  try {
+    return labelToColumn(label);
+  } catch {
+    throw new DocumentError(`${where}: ${label} is not a column`);
+  }
+}
+
+function widthOf(width: unknown, where: string): number {
+  if (typeof width !== "number" || !Number.isFinite(width) || width <= 0) {
+    throw new DocumentError(`${where} must be a positive number of pixels`);
+  }
+  return width;
 }
 
 function asRecord(value: unknown, where: string): Record<string, unknown> {
@@ -296,11 +363,29 @@ export function fromDocument(document: unknown): Model {
     scenarios.define(name, assumptions);
   }
 
+  const view = loadView(root["columns"]);
+
   // The history starts at the document, not at an empty sheet: undo should not
   // be able to walk back through the act of opening a file and leave the
   // reader looking at nothing.
   book.clearHistory();
-  return { book, scenarios };
+  return { book, scenarios, view };
+}
+
+/** Read `columns`, refusing anything a writer could not have produced. */
+function loadView(stored: unknown): DocumentView {
+  if (stored === undefined) return EMPTY_VIEW;
+  const record = asRecord(stored, "columns");
+  const columns: Record<string, number> = {};
+  for (const [label, width] of Object.entries(record)) {
+    const where = `columns.${label}`;
+    const canonical = columnToLabel(columnOf(label, where));
+    if (canonical !== label) {
+      throw new DocumentError(`${where}: write the column as ${canonical}`);
+    }
+    columns[label] = widthOf(width, where);
+  }
+  return { columns };
 }
 
 /** Read a document from text. */

@@ -154,3 +154,53 @@ describe("saving and opening a model at the prompt", () => {
     expect(help).toContain(".open model.json");
   });
 });
+
+describe("column widths through the shell", () => {
+  /** A document as the browser saves it, with two columns resized. */
+  const laidOut = `${JSON.stringify(
+    {
+      recalc: 1,
+      cells: { A1: "Label", B1: "10" },
+      formats: [],
+      names: [],
+      scenarios: [],
+      columns: { A: 180, C: 64 },
+    },
+    null,
+    2,
+  )}\n`;
+
+  it("keeps the widths of a document it opened when it saves it again", () => {
+    // The shell draws no columns, so it can neither show nor change these,
+    // but an edit made here must not cost the layout made in the browser.
+    const { session, files } = withFiles({ "m.json": laidOut });
+    session.handle(".open m.json");
+    session.handle("B1 = 20");
+    session.handle(".save m.json");
+    const saved = JSON.parse(files.get("m.json") as string) as Record<string, unknown>;
+    expect(saved["columns"]).toEqual({ A: 180, C: 64 });
+    expect(saved["cells"]).toEqual({ A1: "Label", B1: "20" });
+  });
+
+  it("drops them when the sheet is replaced by another, or reset", () => {
+    const plain = laidOut.replace(/,\n {2}"columns": \{[^}]*\}/, "");
+    expect(plain).not.toContain("columns");
+    const { session, files } = withFiles({ "laid.json": laidOut, "plain.json": plain });
+    session.handle(".open laid.json");
+    session.handle(".open plain.json");
+    session.handle(".save after-open.json");
+    expect(files.get("after-open.json")).not.toContain("columns");
+
+    session.handle(".open laid.json");
+    session.handle(".reset");
+    session.handle(".save after-reset.json");
+    expect(files.get("after-reset.json")).not.toContain("columns");
+  });
+
+  it("writes none for a sheet built at the prompt", () => {
+    const { session, files } = withFiles();
+    session.handle("A1 = 1");
+    session.handle(".save m.json");
+    expect(files.get("m.json")).not.toContain("columns");
+  });
+});
