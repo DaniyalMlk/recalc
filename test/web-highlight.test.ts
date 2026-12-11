@@ -6,7 +6,8 @@ import {
   referenceAt,
   slotForCell,
 } from "../web/src/core/highlight.js";
-import type { Highlight } from "../web/src/core/highlight.js";
+import type { Highlight, NameLookup } from "../web/src/core/highlight.js";
+import { Workbook } from "../src/engine/workbook.js";
 
 function kinds(highlight: Highlight): string[] {
   return highlight.spans.map((span) => span.kind);
@@ -184,5 +185,114 @@ describe("reference lookup helpers", () => {
   it("leaves unreferenced cells uncoloured", () => {
     expect(slotForCell(highlight, 5, 5)).toBeNull();
     expect(slotForCell(highlight, 2, 0)).toBeNull();
+  });
+});
+
+describe("highlightFormula with defined names", () => {
+  /** A book with one name of each kind a binding can be. */
+  function book(): Workbook {
+    const workbook = new Workbook();
+    workbook.defineName("Revenue", "B2:B13");
+    workbook.defineName("Rate", "$C$1");
+    workbook.setName("Tax", 0.2);
+    return workbook;
+  }
+
+  function lookup(workbook: Workbook): NameLookup {
+    return (name) => workbook.lookupName(name);
+  }
+
+  it("outlines the cells a range name stands for", () => {
+    const highlight = highlightFormula("=SUM(Revenue)", lookup(book()));
+    expect(highlight.references).toEqual([
+      {
+        label: "B2:B13",
+        range: {
+          start: { col: 1, row: 1, colAbsolute: false, rowAbsolute: false },
+          end: { col: 1, row: 12, colAbsolute: false, rowAbsolute: false },
+        },
+        slot: 0,
+        start: 5,
+        end: 12,
+        name: "REVENUE",
+      },
+    ]);
+    const span = highlight.spans.find((entry) => entry.text === "Revenue");
+    expect(span).toEqual({ kind: "name", start: 5, end: 12, text: "Revenue", slot: 0 });
+  });
+
+  it("outlines a cell name, with its anchors dropped as a written one's are", () => {
+    const highlight = highlightFormula("=A1*Rate", lookup(book()));
+    expect(labels(highlight)).toEqual(["A1", "C1"]);
+    expect(highlight.references.map((r) => r.name)).toEqual([undefined, "RATE"]);
+  });
+
+  it("gives a name and the block it names one colour", () => {
+    // Two spellings of the same cells, so two colours would claim two blocks.
+    const highlight = highlightFormula("=SUM(Revenue)-SUM(B2:B13)", lookup(book()));
+    expect(labels(highlight)).toEqual(["B2:B13", "B2:B13"]);
+    expect(highlight.references.map((r) => r.slot)).toEqual([0, 0]);
+  });
+
+  it("gives a name its own colour when its block differs from every written one", () => {
+    const highlight = highlightFormula("=SUM(B2:B12)+SUM(Revenue)", lookup(book()));
+    expect(highlight.references.map((r) => r.slot)).toEqual([0, 1]);
+  });
+
+  it("leaves a constant name unoutlined, since it has no cells", () => {
+    const highlight = highlightFormula("=A1*Tax", lookup(book()));
+    expect(labels(highlight)).toEqual(["A1"]);
+    const span = highlight.spans.find((entry) => entry.text === "Tax");
+    expect(span?.kind).toBe("name");
+    expect(span?.slot).toBeUndefined();
+  });
+
+  it("leaves a word that names nothing as it was", () => {
+    const highlight = highlightFormula("=Costs*2", lookup(book()));
+    expect(highlight.references).toEqual([]);
+    expect(kinds(highlight)).toEqual(["operator", "name", "operator", "number"]);
+  });
+
+  it("finds a name in whatever case it is typed", () => {
+    const highlight = highlightFormula("=sum(revenue)", lookup(book()));
+    expect(labels(highlight)).toEqual(["B2:B13"]);
+    expect(highlight.references[0]?.name).toBe("REVENUE");
+  });
+
+  it("does not outline a defined name written as a call", () => {
+    // `Revenue(1)` is a call to a function that does not exist, not the range.
+    const highlight = highlightFormula("=Revenue(1)", lookup(book()));
+    expect(highlight.references).toEqual([]);
+    expect(highlight.spans[1]?.kind).toBe("function");
+  });
+
+  it("paints the named cells on the grid and nothing around them", () => {
+    const highlight = highlightFormula("=SUM(Revenue)", lookup(book()));
+    expect(slotForCell(highlight, 1, 1)).toBe(0);
+    expect(slotForCell(highlight, 12, 1)).toBe(0);
+    expect(slotForCell(highlight, 13, 1)).toBeNull();
+    expect(slotForCell(highlight, 0, 1)).toBeNull();
+    expect(slotForCell(highlight, 1, 2)).toBeNull();
+  });
+
+  it("finds the named block under the caret", () => {
+    const highlight = highlightFormula("=SUM(Revenue)", lookup(book()));
+    expect(referenceAt(highlight, 8)?.name).toBe("REVENUE");
+    expect(referenceAt(highlight, 2)).toBeNull();
+  });
+
+  it("follows the book, so a removed or redefined name changes the outline", () => {
+    const workbook = book();
+    const resolve = lookup(workbook);
+    expect(labels(highlightFormula("=SUM(Revenue)", resolve))).toEqual(["B2:B13"]);
+    workbook.defineName("Revenue", "D2:D5");
+    expect(labels(highlightFormula("=SUM(Revenue)", resolve))).toEqual(["D2:D5"]);
+    workbook.deleteName("Revenue");
+    expect(highlightFormula("=SUM(Revenue)", resolve).references).toEqual([]);
+  });
+
+  it("keeps the spans tiling the source", () => {
+    const source = "=SUM(Revenue)*Rate + Tax - B2:B13";
+    expect(rejoin(highlightFormula(source, lookup(book())))).toBe(source);
   });
 });
