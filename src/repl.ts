@@ -32,6 +32,7 @@ import {
   summaryCommand,
 } from "./analysis/scenario-commands.js";
 import { ScenarioSet } from "./analysis/scenarios.js";
+import { StructuralHistory, scenariosBeside } from "./analysis/beside.js";
 import type { Ink } from "./analysis/commands.js";
 import { exportCsv, importCsv } from "./io/csv.js";
 import { DocumentError, EMPTY_VIEW, readDocument, writeDocument } from "./io/document.js";
@@ -292,6 +293,14 @@ export class ReplSession {
    */
   private view: DocumentView = EMPTY_VIEW;
 
+  /**
+   * Structural edits and their undoing, for the scenarios beside the sheet.
+   * Asked for the scenarios on each use, since `.open` replaces the set.
+   */
+  private readonly history = new StructuralHistory(() => [
+    scenariosBeside(() => this.scenarios),
+  ]);
+
   /** Signals that the caller should exit; `handle` never exits by itself. */
   static readonly QUIT = Symbol("quit");
 
@@ -311,6 +320,7 @@ export class ReplSession {
         this.scenarios =
           model === null ? new ScenarioSet() : model.scenarios;
         this.view = model === null ? EMPTY_VIEW : model.view;
+        this.history.clear();
       },
       this.files,
       {
@@ -321,6 +331,7 @@ export class ReplSession {
       },
       this.scenarios,
       this.view,
+      this.history,
     );
   }
 
@@ -369,7 +380,7 @@ function structuralEdit(
   tail: string,
   axis: Axis,
   operation: StructuralOperation,
-  scenarios: ScenarioSet | null = null,
+  history: StructuralHistory,
 ): string {
   const usageAt = axis === "row" ? "3" : "C";
   const command = `.${operation}${axis === "row" ? "row" : "col"}`;
@@ -389,11 +400,11 @@ function structuralEdit(
   }
 
   try {
-    book.applyStructuralEdit({ axis, operation, at, count });
     // Scenarios are not part of the sheet, so the sheet moving cannot move
     // them. Left alone they would quietly start pointing at whatever landed
-    // at the old address.
-    scenarios?.adjust({ axis, operation, at, count });
+    // at the old address — and `.undo` has to move them back, which is what
+    // going through the history rather than the book is for.
+    history.apply(book, { axis, operation, at, count });
   } catch (error) {
     if (error instanceof StructureError) return paint(RED, `  ${error.message}`);
     throw error;
@@ -478,6 +489,9 @@ function handle(
   clipboard: ClipboardSlot | null = null,
   scenarios: ScenarioSet | null = null,
   view: DocumentView = EMPTY_VIEW,
+  history: StructuralHistory = new StructuralHistory(() =>
+    scenarios === null ? [] : [scenariosBeside(() => scenarios)],
+  ),
 ): string | typeof ReplSession.QUIT | null {
   if (line === ".quit" || line === ".exit") {
     return ReplSession.QUIT;
@@ -589,7 +603,7 @@ function handle(
 
   if (line === ".undo" || line === ".redo") {
     const label = line === ".undo" ? book.undoLabel : book.redoLabel;
-    const done = line === ".undo" ? book.undo() : book.redo();
+    const done = line === ".undo" ? history.undo(book) : history.redo(book);
     if (!done) {
       return paint(DIM, `  nothing to ${line === ".undo" ? "undo" : "redo"}`);
     }
@@ -727,7 +741,7 @@ function handle(
       line.slice(command.length),
       axis,
       operation,
-      scenarios,
+      history,
     );
   }
 
