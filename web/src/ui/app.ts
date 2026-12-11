@@ -11,6 +11,7 @@ import type { Coord } from "../../../src/engine/reference.js";
 import { StructureError } from "../../../src/engine/structure.js";
 import type { Value } from "../../../src/engine/value.js";
 import { Workbook } from "../../../src/engine/workbook.js";
+import { StructuralHistory, scenariosBeside } from "../../../src/analysis/beside.js";
 import type { Clipboard } from "../../../src/engine/workbook.js";
 import { CsvError, exportCsv, importCsv } from "../../../src/io/csv.js";
 import {
@@ -147,6 +148,28 @@ export class App {
   private readonly workbook = new Workbook();
   private readonly rows = new AxisMetrics(SHEET_ROWS, 26, 18);
   private readonly cols = new AxisMetrics(SHEET_COLS, 104, 40);
+
+  /**
+   * Row and column edits, and their undoing, for what sits beside the sheet:
+   * the scenarios, and the column widths. The sheet moving cannot move either,
+   * and undo restoring the sheet cannot put them back, so both go through
+   * here — otherwise an undone column insert leaves every scenario and every
+   * width one column to the right of where the sheet now is.
+   */
+  private readonly structural = new StructuralHistory(() => [
+    scenariosBeside(() => this.whatIf.scenarioSet),
+    {
+      capture: () => {
+        const kept = this.cols.toJSON();
+        return () => this.cols.load(kept);
+      },
+      adjust: (edit) => {
+        if (edit.axis !== "column") return;
+        if (edit.operation === "insert") this.cols.insert(edit.at, edit.count);
+        else this.cols.remove(edit.at, edit.count);
+      },
+    },
+  ]);
   private readonly selection = new Selection({
     rows: SHEET_ROWS,
     cols: SHEET_COLS,
@@ -678,38 +701,29 @@ export class App {
           this.lastRecalc = "cleared";
           break;
         case "insert-rows":
-          this.workbook.insertRows(rect.top, rows);
-          // Scenarios sit beside the sheet, so the sheet moving cannot move
-          // them. Left alone they would start setting whatever landed here.
-          this.whatIf.scenarioSet.adjust({ axis: "row", operation: "insert", at: rect.top, count: rows });
+          this.structural.apply(this.workbook, { axis: "row", operation: "insert", at: rect.top, count: rows });
           this.lastRecalc = `${rows} row${rows === 1 ? "" : "s"} inserted`;
           break;
         case "delete-rows":
-          this.workbook.deleteRows(rect.top, rows);
-          // Scenarios sit beside the sheet, so the sheet moving cannot move
-          // them. Left alone they would start setting whatever landed here.
-          this.whatIf.scenarioSet.adjust({ axis: "row", operation: "delete", at: rect.top, count: rows });
+          this.structural.apply(this.workbook, { axis: "row", operation: "delete", at: rect.top, count: rows });
           this.lastRecalc = `${rows} row${rows === 1 ? "" : "s"} deleted`;
           break;
         case "insert-columns":
-          this.workbook.insertColumns(rect.left, cols);
-          // Scenarios sit beside the sheet, so the sheet moving cannot move
-          // them. Left alone they would start setting whatever landed here.
-          this.whatIf.scenarioSet.adjust({ axis: "column", operation: "insert", at: rect.left, count: cols });
+          this.structural.apply(this.workbook, { axis: "column", operation: "insert", at: rect.left, count: cols });
           this.lastRecalc = `${cols} column${cols === 1 ? "" : "s"} inserted`;
           break;
         case "delete-columns":
-          this.workbook.deleteColumns(rect.left, cols);
-          // Scenarios sit beside the sheet, so the sheet moving cannot move
-          // them. Left alone they would start setting whatever landed here.
-          this.whatIf.scenarioSet.adjust({ axis: "column", operation: "delete", at: rect.left, count: cols });
+          this.structural.apply(this.workbook, { axis: "column", operation: "delete", at: rect.left, count: cols });
           this.lastRecalc = `${cols} column${cols === 1 ? "" : "s"} deleted`;
           break;
         case "undo":
         case "redo": {
           const label =
             id === "undo" ? this.workbook.undoLabel : this.workbook.redoLabel;
-          const done = id === "undo" ? this.workbook.undo() : this.workbook.redo();
+          const done =
+            id === "undo"
+              ? this.structural.undo(this.workbook)
+              : this.structural.redo(this.workbook);
           if (!done) return;
           this.lastRecalc = `${id === "undo" ? "undid" : "redid"} ${label ?? "the last edit"}`;
           break;
@@ -868,6 +882,7 @@ export class App {
 
     this.setCopied(null);
     this.workbook.clearHistory();
+    this.structural.clear();
     this.whatIf.refresh();
     this.el.sheetName.textContent = "project appraisal";
     this.lastRecalc = `${this.workbook.cellCount} cells loaded`;
@@ -883,6 +898,7 @@ export class App {
     // is gone; a scenario left behind can be applied to cells it never saw.
     replaceSheet(this.sheetModel, null);
     this.cols.resetAll();
+    this.structural.clear();
     this.setCopied(null);
     this.whatIf.refresh();
     this.el.sheetName.textContent = "empty sheet";
@@ -959,6 +975,7 @@ export class App {
       return;
     }
     this.cols.load(opened.widths);
+    this.structural.clear();
     this.setCopied(null);
     this.whatIf.refresh();
     this.el.sheetName.textContent = name.replace(/\.json$/i, "");
