@@ -1,6 +1,7 @@
 import { ParseError } from "../../../src/engine/errors.js";
 import { tokenize } from "../../../src/engine/lexer.js";
 import type { Token } from "../../../src/engine/lexer.js";
+import type { NameBinding } from "../../../src/engine/names.js";
 import {
   formatA1,
   normalizeRange,
@@ -22,6 +23,12 @@ import type { CellRef, RangeRef } from "../../../src/engine/reference.js";
  * Every reference gets a palette slot, and the same reference always gets the
  * same slot within one formula. The grid paints matching outlines on the cells,
  * which is the whole point: the colour is a line between the text and the sheet.
+ *
+ * A defined name that stands for cells is a reference too, only spelled
+ * differently, so given a way to look names up it is coloured and outlined
+ * like one. The slot is keyed on the cells, not on the spelling: `Revenue` and
+ * the `B2:B13` it names light up in one colour, for the same reason `$A$1` and
+ * `A1` do.
  */
 
 export type SpanKind =
@@ -42,7 +49,10 @@ export interface HighlightSpan {
   /** Offset into the original text, exclusive. */
   readonly end: number;
   readonly text: string;
-  /** Palette slot, present only on `reference` spans. */
+  /**
+   * Palette slot, present on every `reference` span and on a `name` span
+   * whose name stands for cells.
+   */
   readonly slot?: number;
 }
 
@@ -55,7 +65,18 @@ export interface HighlightedReference {
   /** Where it sits in the source, for cursor-aware emphasis. */
   readonly start: number;
   readonly end: number;
+  /**
+   * The defined name the formula reached these cells through, in canonical
+   * upper case, or absent when the reference was written out.
+   */
+  readonly name?: string;
 }
+
+/**
+ * How the highlighter learns what a bare word stands for. `Workbook`'s
+ * `lookupName`, bound to its book, is one.
+ */
+export type NameLookup = (name: string) => NameBinding | undefined;
 
 export interface Highlight {
   readonly spans: readonly HighlightSpan[];
@@ -82,8 +103,13 @@ function plainOnly(text: string): Highlight {
  * Input that does not start with `=` is a literal, not a formula, and comes
  * back as a single plain span. The spans always tile the input exactly, gaps
  * included, so a renderer can concatenate them and get the source back.
+ *
+ * Without `lookupName` every bare word is an unresolved name, as it was before
+ * names could be looked up. With it, a name bound to a cell or a range is
+ * outlined; a name bound to a constant has no cells to outline and stays a
+ * plain name, and so does a word that names nothing.
  */
-export function highlightFormula(text: string): Highlight {
+export function highlightFormula(text: string, lookupName?: NameLookup): Highlight {
   if (!text.startsWith("=")) return plainOnly(text);
 
   let tokens: Token[];
@@ -196,6 +222,24 @@ export function highlightFormula(text: string): Highlight {
         continue;
       }
 
+      const named = lookupName === undefined ? null : cellsOf(lookupName(token.text));
+      if (named !== null) {
+        const range = relativeRange(named);
+        const label = canonicalLabel(range);
+        const slot = slotFor(label);
+        push({ kind: "name", start: token.start, end: token.end, text: token.text, slot });
+        references.push({
+          label,
+          range,
+          slot,
+          start: token.start,
+          end: token.end,
+          name: token.text.toUpperCase(),
+        });
+        i += 1;
+        continue;
+      }
+
       push({ kind: "name", start: token.start, end: token.end, text: token.text });
       i += 1;
       continue;
@@ -246,6 +290,19 @@ export function slotForCell(
     }
   }
   return null;
+}
+
+/** The cells a name stands for, or `null` for a constant or no name at all. */
+function cellsOf(binding: NameBinding | undefined): RangeRef | null {
+  if (binding === undefined) return null;
+  switch (binding.kind) {
+    case "cell":
+      return { start: binding.ref, end: binding.ref };
+    case "range":
+      return normalizeRange(binding.range);
+    case "value":
+      return null;
+  }
 }
 
 /** Strip the `$` anchors: `$A$1` and `A1` are the same cell to a reader. */

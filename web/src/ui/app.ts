@@ -6,6 +6,7 @@ import {
   formatA1,
   parseA1,
 } from "../../../src/engine/reference.js";
+import type { NameBinding } from "../../../src/engine/names.js";
 import type { Coord } from "../../../src/engine/reference.js";
 import { StructureError } from "../../../src/engine/structure.js";
 import type { Value } from "../../../src/engine/value.js";
@@ -514,8 +515,15 @@ export class App {
     this.el.body.focus();
   }
 
+  /**
+   * Looked up at the moment of the call, so a name defined, removed, or
+   * replaced by an opened document is seen by the next keystroke.
+   */
+  private readonly lookupName = (name: string): NameBinding | undefined =>
+    this.workbook.lookupName(name);
+
   private refreshHighlight(text: string): void {
-    const highlight = highlightFormula(text);
+    const highlight = highlightFormula(text, this.lookupName);
     this.highlight = highlight;
     this.grid.setHighlight(text.startsWith("=") ? highlight : null);
     this.setNote(highlight.error ?? "", "error");
@@ -527,10 +535,14 @@ export class App {
     this.el.formulaInk.replaceChildren(
       ...highlight.spans.map((span) => {
         const node = document.createElement("span");
+        // A name that stands for cells keeps its underline, which says "this
+        // is a name", and takes its block's colour, which says which cells.
         node.className =
           span.kind === "reference"
             ? `tok-ref-${span.slot ?? 0}`
-            : `tok-${span.kind}`;
+            : span.kind === "name" && span.slot !== undefined
+              ? `tok-name tok-ref-${span.slot}`
+              : `tok-${span.kind}`;
         node.textContent = span.text;
         return node;
       }),
@@ -539,7 +551,7 @@ export class App {
 
   private setFormulaText(text: string): void {
     this.el.formulaInput.value = text;
-    this.paintInk(highlightFormula(text));
+    this.paintInk(highlightFormula(text, this.lookupName));
   }
 
   // ------------------------------------------------------------- commands --
