@@ -214,8 +214,22 @@ const GAPS: readonly Gap[] = [
     stillOpen: () => nothingNamed(/arrayFormula|legacyArray|enteredOver/i),
   },
   {
-    anchor: "work on whole lines and nothing narrower",
-    stillOpen: () => nothingNamed(/sortWithin|sortColumn|partialRow|narrowSort/i),
+    anchor: "work on whole lines. Part of a row",
+    // Two halves, because the line makes two claims. The narrowing it points
+    // to has to work, or the line sends a reader to something absent; and the
+    // in-place sort it says is missing has no entry point to call, so that
+    // half is the name search it always was.
+    stillOpen: () => {
+      const book = new Workbook();
+      book.setCells({
+        A1: "c", B1: 3, C1: "x", D1: 30,
+        A2: "a", B2: 1, C2: "y", D2: 10,
+        F1: "=FILTER(CHOOSECOLS(A1:D2,1,3),D1:D2>20)",
+      });
+      const narrowed =
+        book.getValue("F1") === "c" && book.getValue("G1") === "x" && book.getValue("H1") === null;
+      return narrowed && nothingNamed(/sortWithin|sortColumn|partialRow|narrowSort/i);
+    },
   },
   {
     anchor: "`LINEST` does not say which column",

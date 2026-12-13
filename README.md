@@ -20,7 +20,7 @@ source, so what recalculates there is what recalculates here.
 ## Status
 
 Every phase in [ROADMAP.md](ROADMAP.md) is complete: the formula grammar, the
-reference model, the dependency graph, the evaluator, a function library of 206
+reference model, the dependency graph, the evaluator, a function library of 215
 functions including financial, date, amortisation, bond, matrix, regression,
 distribution, inference and table packs, day-count
 conventions, debt schedules, CSV interchange, named ranges, a
@@ -679,6 +679,29 @@ computed block such as `@SEQUENCE(3)` there are no rows to match and the
 top-left value is read. Without the `@`, nothing changes: the pick happens only
 where it is written, because a silent pick is a value the formula did not ask
 for.
+
+**Blocks are cut down and joined up by functions of their own.**
+
+```
+=TAKE(A1:C9, 3)           the first three rows; -3 for the last three
+=DROP(A1:C9, 1, -1)       without the header row and the last column
+=CHOOSECOLS(A1:D9, 4, 1)  the fourth and first columns, in that order
+=CHOOSEROWS(A1:D9, -1)    the last row
+=VSTACK(A1:C1, E5:G9)     a header over a block, one under the other
+=HSTACK(A1:A9, D1:D9)     two columns side by side
+=EXPAND(A1:B2, 3, 3, 0)   grown to 3x3, the new cells 0
+=WRAPROWS(A1:A12, 3)      one column folded into four rows of three
+```
+
+They are what makes the whole-line functions useful on part of a block:
+`=SORT(CHOOSECOLS(A1:C3,1,2),2)` sorts the first two columns by the second and
+leaves the third behind. Errors inside the data stay where they were rather
+than becoming the answer, and a count past the edge of `TAKE` keeps everything
+rather than refusing. `VSTACK`, `HSTACK`, `EXPAND` and the two wraps pad with
+`#N/A` where pieces of different sizes meet. That is the opposite of the
+broadcasting rule above, and on purpose: an operator meeting the wrong shape is
+a mistake, while joining pieces of different sizes is what these functions are
+asked to do, and `#N/A` marks the cells nothing was put in.
 
 The example sheet reaches its net present value twice, once through `NPV` and
 once by summing a discounted column built from two spilled blocks. The two
@@ -1751,9 +1774,11 @@ than a wait.
   where some spreadsheets would read `A2`.
 - A block cannot be entered over a range the way a legacy array formula was.
   Spilling from a single anchor is the only form.
-- `SORT`, `SORTBY`, `FILTER` and `UNIQUE` work on whole lines and nothing
-  narrower: there is no `SORT` of one column in place within a wider block, and
-  no `FILTER` that keeps part of a row.
+- `SORT`, `SORTBY`, `FILTER` and `UNIQUE` work on whole lines. Part of a row
+  is reached by narrowing first, `FILTER(CHOOSECOLS(A1:D9,1,3), …)`, but there
+  is no `SORT` of one column in place within a wider block: the columns beside
+  it would either move with it, which is a whole-line sort, or stay where they
+  were and stop lining up with it.
 - `LINEST` does not say which column a rank-deficient fit discarded. Its
   five-row block has nowhere to put one, and the block's shape is a
   compatibility obligation rather than a choice, so the answer is only on the

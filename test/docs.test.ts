@@ -90,6 +90,18 @@ describe("the figures outside the table", () => {
     );
   });
 
+  it("states the same function count in the README, which the page does not read", () => {
+    // The page computes its count from the registry, so the check above can
+    // only ever pass there. The README types its own, wrapped across a line,
+    // and it stayed at 206 through a change that registered nine more with
+    // every test green. Read it with the line breaks folded, as it renders.
+    const count = registeredFunctionNames().length;
+    const readme = readFileSync(join(ROOT, "README.md"), "utf8").replace(/\s+/g, " ");
+    const stated = [...readme.matchAll(/\b(\d{3}) functions/g)].map((m) => Number(m[1]));
+    expect(stated.length).toBeGreaterThan(0);
+    expect([...new Set(stated)]).toEqual([count]);
+  });
+
   it("repeats the isolated-edit figure from the gate rather than typing it", () => {
     const row = checks.find((check) => check.label.includes("nothing downstream"));
     expect(row).toBeDefined();
