@@ -20,7 +20,7 @@ source, so what recalculates there is what recalculates here.
 ## Status
 
 Every phase in [ROADMAP.md](ROADMAP.md) is complete: the formula grammar, the
-reference model, the dependency graph, the evaluator, a function library of 215
+reference model, the dependency graph, the evaluator, a function library of 217
 functions including financial, date, amortisation, bond, matrix, regression,
 distribution, inference and table packs, day-count
 conventions, debt schedules, CSV interchange, named ranges, a
@@ -736,6 +736,42 @@ match and `=VLOOKUP(25,F1:G3,2,)` asks for an exact one and gets `#N/A`.
 Arity still counts the gaps, so `=IF(,,,)` passes four arguments and is refused
 for it, and printing puts nothing back where nothing was written — `IF(A1,,2)`
 prints as itself rather than as `IF(A1,0,2)`, which is what an editor needs.
+
+## XLOOKUP and XMATCH
+
+```
+=XLOOKUP(300, A1:A4, B1:B4)           exact by default; #N/A on a miss
+=XLOOKUP("nut", B1:B4, A1:A4)         returns from left of the searched column
+=XLOOKUP(200, A1:A4, B1:C4)           a whole row back, spilled
+=XLOOKUP(250, A1:A4, B1:B4, "none")   an answer of its own for a miss
+=XLOOKUP(250, A1:A4, B1:B4, , -1)     exact or next smaller; 1 for next larger
+=XLOOKUP("w*", B1:B4, A1:A4, , 2)     wildcards: * a run, ? one, ~ escapes
+=XLOOKUP(7, A1:A9, B1:B9, , 0, -1)    from the end; 2 and -2 halve a sorted line
+=XMATCH("washer", B1:B4)              the position, 3
+```
+
+The searched line and the returned block are separate arguments, so there is
+no column offset to miscount and nothing stops a return to the left. A block of
+lookup values gives a block of answers. Exact is the default, which is the
+opposite of `MATCH` and `VLOOKUP`: `=MATCH(250,A1:A4)` over 100, 200, 300, 400
+answers 2, and `=XMATCH(250,A1:A4)` answers `#N/A`.
+
+Two choices differ from the older lookups on purpose. **A blank entry is never
+matched by a value.** The engine's comparison has a blank equal to `0`, which is
+right for `=A1=0` and wrong here: `XLOOKUP(0, …)` landing on an empty cell
+returns the row of something nobody entered. **A next-smaller or next-larger
+match lands only on the target's kind,** because every text sorts above every
+number and the next value above `100` in a mixed column would otherwise be its
+first label. Halving trusts the line to be sorted, since checking would cost the
+scan it is asked to avoid, and on a run of equal values it stops where a scan
+from the start does. Over 56 targets, three match modes and a line sorted each
+way, halving and scanning agree in all 336 comparisons.
+
+For these functions and the block functions above, an argument written as
+nothing is an argument left out: `XLOOKUP(x,a,b,,-1)` still misses with
+`#N/A`, and `TAKE(A1:C9,,2)` keeps every row. Read as the blank a gap is
+everywhere else, the first would answer a miss with an empty cell and the
+second would take zero rows.
 
 ## Sorting, filtering and deduplicating a table
 

@@ -4,6 +4,7 @@ import "./stats.js";
 import "./logical.js";
 import "./text.js";
 import "./lookup.js";
+import "./xlookup.js";
 import "./info.js";
 import "./financial.js";
 import "./date.js";
