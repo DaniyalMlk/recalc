@@ -1029,3 +1029,23 @@ tree green and the public API usable.
 - [x] The whole-lines gap rewritten: part of a row is reached by narrowing
       first. Its check now runs that narrowing as well as searching for the
       in-place sort the line still says is missing
+
+## Phase 56 — XLOOKUP and XMATCH
+
+- [x] `XLOOKUP` and `XMATCH` with the four match modes — exact by default,
+      next smaller, next larger and wildcard — and the four search modes:
+      from the start, from the end, and halving an ascending or descending
+      line. A miss is `#N/A` or the answer given for one
+- [x] The searched line and the returned block are separate, so a hit can
+      return to the left of the search or return a whole row, which spills.
+      A block of lookup values gives a block of answers
+- [x] A blank entry is never matched by a value, and a near match lands only
+      on the target's kind, both stated as departures from the older lookups.
+      Wildcards escape with `~` and read a regular expression's own
+      characters as text
+- [x] Halving stops at the start of a run of equal values, as a scan from the
+      start does. A sweep of 336 comparisons between the two found the near
+      matches stopping at the end of the run before that was fixed, and its
+      count is the figure the README quotes
+- [x] Unknown modes, a block as the search line, a returned block of the wrong
+      length and a wildcard asked to halve are each `#VALUE!` saying which
