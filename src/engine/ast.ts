@@ -71,6 +71,19 @@ export interface PercentNode {
   readonly operand: Node;
 }
 
+/**
+ * The `@` prefix: one value picked out of a block by where the formula sits.
+ *
+ * Against a piece of the sheet it reads the row and the column the formula is
+ * in; against a computed block it reads the top-left value. A node of its own
+ * rather than a unary operator, because it is not applied element by element:
+ * a block goes in and a single value comes out.
+ */
+export interface IntersectNode {
+  readonly kind: "intersect";
+  readonly operand: Node;
+}
+
 export interface BinaryNode {
   readonly kind: "binary";
   readonly op: BinaryOperator;
@@ -108,6 +121,7 @@ export type Node =
   | CallNode
   | UnaryNode
   | PercentNode
+  | IntersectNode
   | BinaryNode
   | GroupNode;
 
@@ -120,6 +134,7 @@ export function* walk(node: Node): Generator<Node> {
       return;
     case "unary":
     case "percent":
+    case "intersect":
       yield* walk(node.operand);
       return;
     case "binary":

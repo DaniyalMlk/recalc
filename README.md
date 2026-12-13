@@ -670,6 +670,16 @@ plausible-looking grid padded with `#N/A` — padding hides the mistake inside t
 answer. Where a single value is genuinely required, a block is still an error:
 `ROUND(A1:A3, 0)` has nowhere to put three results.
 
+**`@` says which one value is meant.** `=ROUND(@A1:A3, 0)` in row 2 rounds
+`A2`, and `=@B1:D1` in column C reads `C1`: against a range, `@` picks the row
+and column the formula sits in, and an axis one cell long needs no match. A
+formula outside the range's rows or columns is `#VALUE!` naming the axis that
+missed (`@ over A1:A3: row 5 is outside it`), never the nearest cell. Against a
+computed block such as `@SEQUENCE(3)` there are no rows to match and the
+top-left value is read. Without the `@`, nothing changes: the pick happens only
+where it is written, because a silent pick is a value the formula did not ask
+for.
+
 The example sheet reaches its net present value twice, once through `NPV` and
 once by summing a discounted column built from two spilled blocks. The two
 agree to the cent, and the sheet says so.
@@ -1735,8 +1745,10 @@ than a wait.
   are a statement about one machine and nothing can be asserted of them
   elsewhere. The suite, the type check, the build and the evidence gate do run
   there, across the Node range `engines` claims.
-- Implicit intersection is not implemented. A block in a position that needs
-  one value is `#VALUE!` rather than a silent pick from the calling row.
+- Implicit intersection happens only where it is asked for, with `@`. A range
+  in a position that needs one value and carries no `@` is `#VALUE!` rather
+  than a silent pick from the calling row, so `=A1:A3` alone in row 2 refuses
+  where some spreadsheets would read `A2`.
 - A block cannot be entered over a range the way a legacy array formula was.
   Spilling from a single anchor is the only form.
 - `SORT`, `SORTBY`, `FILTER` and `UNIQUE` work on whole lines and nothing

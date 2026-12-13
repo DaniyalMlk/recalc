@@ -196,6 +196,10 @@ export function adjustAst(node: Node, edit: StructuralEdit): Node {
       const operand = adjustAst(node.operand, edit);
       return operand === node.operand ? node : { kind: "percent", operand };
     }
+    case "intersect": {
+      const operand = adjustAst(node.operand, edit);
+      return operand === node.operand ? node : { kind: "intersect", operand };
+    }
     case "group": {
       const inner = adjustAst(node.inner, edit);
       return inner === node.inner ? node : { kind: "group", inner };

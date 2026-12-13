@@ -194,11 +194,20 @@ const GAPS: readonly Gap[] = [
     stillOpen: () => fileLacks(".github/workflows/ci.yml", /run bench/),
   },
   {
-    anchor: "Implicit intersection is not implemented",
-    // Narrow on purpose. A first attempt at this matched `isSingleValue`,
-    // which is the evaluator's test for the *shape* of a value and has
-    // nothing to do with intersecting a block against the calling row.
-    stillOpen: () => nothingNamed(/implicitIntersection|intersectAt|atOperator/i),
+    anchor: "Implicit intersection happens only where it is asked for",
+    // Behaviour, not a name: `@` exists now, so any search for an
+    // intersection-shaped name finds it and says nothing about the unmarked
+    // case. The line is about a range in a single-value position, so the
+    // check is that one still refuses, and that `@` beside it does not, which
+    // keeps the check from passing on a sheet where nothing evaluates at all.
+    stillOpen: () => {
+      const book = new Workbook();
+      book.setCells({ A1: 10, A2: 20, A3: 30, B2: "=A1:A3", C2: "=@A1:A3" });
+      const unmarked = book.getValue("B2");
+      const refused =
+        typeof unmarked === "object" && unmarked !== null && unmarked.code === "#VALUE!";
+      return refused && book.getValue("C2") === 20;
+    },
   },
   {
     anchor: "A block cannot be entered over a range",
