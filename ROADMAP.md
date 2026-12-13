@@ -986,3 +986,22 @@ tree green and the public API usable.
 - [x] Column widths move with inserted and deleted columns, checked against
       the engine's own `adjustCoord` at every position on a ten-column axis,
       and follow undo and redo with the scenarios
+
+## Phase 54 — `@` picks one value out of a block
+
+- [x] `@` lexes as an operator and parses as a prefix between a sign and `:`,
+      so `@A1:A3` applies to the whole range, `@A1:A3*2` multiplies the value
+      picked and `-@A1:A3` negates it. Between two operands it is refused
+- [x] Against a range or a named range it reads the row and column the
+      formula sits in, and an axis one cell long needs no match. A miss is
+      `#VALUE!` naming the axis, never the nearest cell; against a computed
+      block it reads the top-left value. The workbook tells the evaluator
+      which cell it is computing, and a formula evaluated outside a cell says
+      it has nothing to match against
+- [x] It prints back, fills down with its range translated, follows inserted
+      rows, becomes `@#REF!` when its range is deleted, and is highlighted as
+      an operator in the browser's formula bar
+- [x] An unmarked range in a single-value position is `#VALUE!` exactly as
+      before, and arithmetic on one still spills. The known-gaps line is
+      rewritten to that, and its check now runs a sheet rather than searching
+      for a name, which `@` would have satisfied whatever the unmarked case did
