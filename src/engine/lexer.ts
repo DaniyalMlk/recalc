@@ -21,6 +21,7 @@ export type Operator =
   | "&"
   | "%"
   | ":"
+  | "@"
   | "="
   | "<>"
   | "<"
@@ -57,6 +58,7 @@ const OPERATORS: readonly Operator[] = [
   "&",
   "%",
   ":",
+  "@",
 ];
 
 function isDigit(ch: string): boolean {

@@ -296,3 +296,18 @@ describe("highlightFormula with defined names", () => {
     expect(rejoin(highlightFormula(source, lookup(book())))).toBe(source);
   });
 });
+
+describe("highlighting @", () => {
+  it("reads @ as an operator and still outlines the range it applies to", () => {
+    const highlight = highlightFormula("=@A1:A3*2");
+    expect(highlight.error).toBeNull();
+    expect(highlight.spans.map((span) => [span.kind, span.text])).toEqual([
+      ["operator", "="],
+      ["operator", "@"],
+      ["reference", "A1:A3"],
+      ["operator", "*"],
+      ["number", "2"],
+    ]);
+    expect(highlight.references.map((ref) => ref.label)).toEqual(["A1:A3"]);
+  });
+});

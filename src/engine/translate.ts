@@ -52,6 +52,10 @@ export function translateAst(
       const operand = translateAst(node.operand, deltaCol, deltaRow);
       return operand === node.operand ? node : { kind: "percent", operand };
     }
+    case "intersect": {
+      const operand = translateAst(node.operand, deltaCol, deltaRow);
+      return operand === node.operand ? node : { kind: "intersect", operand };
+    }
     case "group": {
       const inner = translateAst(node.inner, deltaCol, deltaRow);
       return inner === node.inner ? node : { kind: "group", inner };

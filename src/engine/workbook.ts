@@ -273,7 +273,11 @@ export class Workbook {
     readCell: (coord) => this.valueAt(coord),
     readRange: (range) => this.readRange(range),
     resolveName: (name) => this.nameTable.get(name),
+    origin: () => this.evaluating,
   };
+
+  /** The cell whose formula is being evaluated, for `@` to match against. */
+  private evaluating: Coord | undefined = undefined;
 
   /**
    * What a coordinate holds, whether it was typed or spilled into.
@@ -1234,7 +1238,12 @@ export class Workbook {
     const record = this.cells.get(coord);
     if (record === undefined) return null;
     if (record.ast === null) return record.literal;
-    return evaluateResult(record.ast, this.context);
+    this.evaluating = coord;
+    try {
+      return evaluateResult(record.ast, this.context);
+    } finally {
+      this.evaluating = undefined;
+    }
   }
 
   private readRange(range: RangeRef): Value[] {

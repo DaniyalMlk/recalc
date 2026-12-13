@@ -123,9 +123,10 @@ export function array(m: Matrix): ArrayArg {
  * Read an argument as a single value.
  *
  * A 1x1 range or array collapses to its one cell; anything larger in a scalar
- * position is `#VALUE!`. (Real spreadsheets attempt an implicit intersection
- * against the calling cell's row or column; that is deliberately not
- * implemented, and the explicit error is better than a silently wrong pick.)
+ * position is `#VALUE!`. (Some spreadsheets attempt an implicit intersection
+ * against the calling cell's row or column here; this engine intersects only
+ * where a formula writes `@`, and an unmarked block is the explicit error,
+ * which is better than a silently wrong pick.)
  */
 export function argValue(arg: Arg): Value {
   switch (arg.kind) {

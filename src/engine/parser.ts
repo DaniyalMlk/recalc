@@ -23,7 +23,11 @@ import type { CellRef } from "./reference.js";
  * A engine that "fixes" this quietly changes the meaning of formulas people
  * paste in from a real sheet, so the quirk is reproduced deliberately.
  *
- *   comparison  <  &  <  + -  <  * /  <  ^  <  %  <  unary -  <  :
+ *   comparison  <  &  <  + -  <  * /  <  ^  <  %  <  unary -  <  @  <  :
+ *
+ * `@` sits above a sign and below `:` so that `@A1:A9` intersects the whole
+ * range rather than reading `@A1` and then failing to make a range of it, and
+ * `-@A1:A9` negates the value picked rather than picking from a negated block.
  */
 interface InfixPower {
   readonly left: number;
@@ -50,6 +54,7 @@ const INFIX_POWERS: Readonly<Record<string, InfixPower>> = {
 
 const POSTFIX_PERCENT_POWER = 11;
 const PREFIX_SIGN_POWER = 12;
+const PREFIX_INTERSECT_POWER = 13;
 
 const BINARY_OPERATORS = new Set<string>([
   "+",
@@ -171,6 +176,10 @@ class Parser {
         if (token.text === "-" || token.text === "+") {
           const operand = this.parseExpression(PREFIX_SIGN_POWER);
           return { kind: "unary", op: token.text as UnaryOperator, operand };
+        }
+        if (token.text === "@") {
+          const operand = this.parseExpression(PREFIX_INTERSECT_POWER);
+          return { kind: "intersect", operand };
         }
         return this.fail(`unexpected operator ${JSON.stringify(token.text)}`, token);
       }

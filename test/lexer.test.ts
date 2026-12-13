@@ -129,7 +129,7 @@ describe("tokenize", () => {
 
   it("reports the offset of an unexpected character", () => {
     try {
-      tokenize("=1 @ 2");
+      tokenize("=1 ~ 2");
       expect.unreachable("should have thrown");
     } catch (error) {
       expect(error).toBeInstanceOf(ParseError);

@@ -21,6 +21,7 @@ import {
 } from "../functions/registry.js";
 import type { Arg, LazyArg } from "../functions/registry.js";
 import type { NameBinding } from "./names.js";
+import { columnToLabel, formatRange, rangeWidth } from "./reference.js";
 import type { Coord, RangeRef } from "./reference.js";
 import { compareValues, toNumber, toText } from "./value.js";
 import type { Value } from "./value.js";
@@ -39,6 +40,15 @@ export interface EvalContext {
    * squeezed out of it, or a named range could never be aggregated.
    */
   resolveName?(name: string): NameBinding | undefined;
+  /**
+   * The cell whose formula is being evaluated, or `undefined` when a formula
+   * is evaluated on its own rather than from a cell.
+   *
+   * Only `@` asks: it picks out of a range the row and column the formula sits
+   * in, and with nowhere to sit there is nothing to pick on an axis wider than
+   * one cell.
+   */
+  origin?(): Coord | undefined;
 }
 
 /** Evaluate a formula AST to a single value. */
@@ -138,6 +148,9 @@ export function evaluateArg(node: Node, context: EvalContext): Arg {
         return isFormulaError(n) ? n : n / 100;
       });
 
+    case "intersect":
+      return scalar(intersect(evaluateArg(node.operand, context), context.origin?.()));
+
     case "binary":
       return evaluateBinary(node, context);
 
@@ -161,6 +174,53 @@ function elementwise(
   const arg = evaluateArg(operand, context);
   if (isSingleValue(arg)) return scalar(f(argValue(arg)));
   return array(mapMatrix(argMatrix(arg), f));
+}
+
+/**
+ * The value `@` picks out of whatever its operand turned out to be.
+ *
+ * A single value is itself. A computed block has no position on the sheet, so
+ * there is no row to match and the top-left value is read. A range is matched
+ * axis by axis: an axis one cell long needs no match, and a longer one is
+ * matched against the row or column the formula sits in. A miss on either axis
+ * is `#VALUE!`, never the nearest cell, because a nearest cell is a value the
+ * formula did not ask for.
+ */
+function intersect(arg: Arg, origin: Coord | undefined): Value {
+  switch (arg.kind) {
+    case "scalar":
+      return arg.value;
+    case "array":
+      return arg.matrix.values[0] ?? null;
+    case "range": {
+      const { start, end } = arg.range;
+      const row = pickAxis(start.row, end.row, origin?.row);
+      if (row === null) return intersectMiss("row", arg.range, origin);
+      const col = pickAxis(start.col, end.col, origin?.col);
+      if (col === null) return intersectMiss("column", arg.range, origin);
+      const index = (row - start.row) * rangeWidth(arg.range) + (col - start.col);
+      return arg.values[index] ?? null;
+    }
+  }
+}
+
+function pickAxis(first: number, last: number, at: number | undefined): number | null {
+  if (first === last) return first;
+  if (at === undefined || at < first || at > last) return null;
+  return at;
+}
+
+function intersectMiss(
+  axis: "row" | "column",
+  range: RangeRef,
+  origin: Coord | undefined,
+): FormulaError {
+  const where = formatRange(range);
+  if (origin === undefined) {
+    return err("#VALUE!", `@ over ${where} needs a ${axis} to match, and the formula is not in a cell`);
+  }
+  const at = axis === "row" ? String(origin.row + 1) : columnToLabel(origin.col);
+  return err("#VALUE!", `@ over ${where}: ${axis} ${at} is outside it`);
 }
 
 /**

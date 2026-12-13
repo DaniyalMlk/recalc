@@ -23,6 +23,7 @@ const PRECEDENCE: Readonly<Record<string, number>> = {
 
 const PERCENT_PRECEDENCE = 6;
 const UNARY_PRECEDENCE = 7;
+const INTERSECT_PRECEDENCE = 8;
 const ATOM_PRECEDENCE = 100;
 
 function precedenceOf(node: Node): number {
@@ -33,6 +34,8 @@ function precedenceOf(node: Node): number {
       return PERCENT_PRECEDENCE;
     case "unary":
       return UNARY_PRECEDENCE;
+    case "intersect":
+      return INTERSECT_PRECEDENCE;
     case "group":
       return precedenceOf(node.inner);
     default:
@@ -91,6 +94,8 @@ function print(node: Node): string {
       return `${wrap(node.operand, PERCENT_PRECEDENCE)}%`;
     case "unary":
       return `${node.op}${wrap(node.operand, UNARY_PRECEDENCE)}`;
+    case "intersect":
+      return `@${wrap(node.operand, INTERSECT_PRECEDENCE)}`;
     case "binary": {
       const own = PRECEDENCE[node.op] ?? ATOM_PRECEDENCE;
       // `^` is right-associative, everything else left-associative: the side
@@ -120,6 +125,8 @@ export function stripGroups(node: Node): Node {
       return { kind: "unary", op: node.op, operand: stripGroups(node.operand) };
     case "percent":
       return { kind: "percent", operand: stripGroups(node.operand) };
+    case "intersect":
+      return { kind: "intersect", operand: stripGroups(node.operand) };
     case "binary":
       return {
         kind: "binary",
