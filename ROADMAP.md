@@ -1005,3 +1005,27 @@ tree green and the public API usable.
       before, and arithmetic on one still spills. The known-gaps line is
       rewritten to that, and its check now runs a sheet rather than searching
       for a name, which `@` would have satisfied whatever the unmarked case did
+
+## Phase 55 — Cutting blocks down and joining them up
+
+- [x] `TAKE` and `DROP` from either end, a negative count from the end and an
+      omitted one meaning every line. A count past the edge of `TAKE` keeps
+      everything; zero rows taken, or every row dropped, is `#CALC!` saying
+      how much of how much
+- [x] `CHOOSEROWS` and `CHOOSECOLS` by index, negative from the end, repeats
+      allowed, indexes given as values or as a block. An index of zero or past
+      the edge is `#VALUE!` naming it
+- [x] `VSTACK`, `HSTACK`, `EXPAND`, `WRAPROWS` and `WRAPCOLS`, padding with
+      `#N/A` where pieces of different sizes meet, or with a chosen value. A
+      block given as padding is refused rather than read as the `#VALUE!` it
+      collapses to; a wrap refuses a block, which has no one order to be read in
+- [x] Errors inside the data stay where they were in every one of them. `TAKE`
+      and `DROP` stack back into the block they came from at every split, and
+      a wrap undone by `TOCOL` gives the line back
+- [x] The README's function count is checked. The page computes its own from
+      the registry, so the gate could only ever pass there, while the README's
+      copy, wrapped across a line, stayed at 206 through nine new functions
+      with every test green
+- [x] The whole-lines gap rewritten: part of a row is reached by narrowing
+      first. Its check now runs that narrowing as well as searching for the
+      in-place sort the line still says is missing
