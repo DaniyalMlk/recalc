@@ -1102,3 +1102,19 @@ tree green and the public API usable.
 - [x] Moving the floor in the library onto the all-in rate fails the row; the
       walk and the seeded curve are tested on their own, including that the
       two floor readings agree exactly on a curve that never reaches the floor
+
+## Phase 60 — A cap on each adjustment of an indexed rate
+
+- [x] `adjustmentCap` bounds how far the all-in rate may move at one reset,
+      up or down, measured from the rate charged before it. Measuring from
+      the uncapped rate would release a held-back move at the next reset; on
+      the README's curve it would drop 0.90 points in one year under a cap of
+      half a point, and a test computes that reading to show it
+- [x] Applied after the floor and the lifetime cap, which it cannot then
+      breach, since both ends of the clamp already satisfy them; five curves
+      check that every rate charged stays inside all three bounds
+- [x] `adjust 1%` in the shell clause, divided by the payments a year as the
+      other rates are. The walks in the tests and in the evidence script
+      apply the cap on their own, and are shown to fail when they ignore it
+- [x] The known-gaps line narrowed again: no lookback, and one cap for every
+      adjustment where many adjustable-rate mortgages allow a larger first one
