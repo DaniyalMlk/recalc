@@ -7,7 +7,17 @@
  * thing they touch.
  */
 
-import { formatA1, parseA1 } from "../engine/reference.js";
+import {
+  formatA1,
+  formatRange,
+  iterateRange,
+  normalizeRange,
+  parseA1,
+  parseA1Range,
+  rangeHeight,
+  rangeWidth,
+} from "../engine/reference.js";
+import type { RangeRef } from "../engine/reference.js";
 import { ReferenceError_ } from "../engine/reference.js";
 import type { Value } from "../engine/value.js";
 import type { Workbook } from "../engine/workbook.js";
@@ -30,10 +40,12 @@ import type { OneWayTable, TwoWayTable } from "./table.js";
 import {
   ScheduleError,
   amortisationSchedule,
+  indexedSchedule,
+  indexedSteps,
   steppedSchedule,
   writeSchedule,
 } from "./amortisation.js";
-import type { RateStep, Schedule } from "./amortisation.js";
+import type { IndexedRate, RateStep, Schedule } from "./amortisation.js";
 import { RegressionError, parseRegressCommand, summarise } from "./regression.js";
 import type { Summary } from "./regression.js";
 
@@ -328,10 +340,34 @@ function renderTwoWay(table: TwoWayTable, ink: Ink): string {
 
 const AMORTISE_USAGE =
   "usage: .amortise 250000 at 5.5%/12 over 360 " +
-  "[then 7% from 121] [in advance] [balloon 100000] [into D1]";
+  "[then 7% from 121] [in advance] [balloon 100000] [into D1], " +
+  "or at B2:B31 + 2.25%/12 every 12 [floor 0.5%] [cap 9%] for a rate that follows an index";
+
+const CELL = String.raw`\$?[A-Za-z]{1,3}\$?[0-9]{1,7}`;
+
+/** `at B2:B31 + 2.25%/12 every 12`, the margin signed, the divisor optional. */
+const INDEX_CLAUSE = new RegExp(
+  String.raw`\s+at\s+(${CELL}:${CELL})\s*([+-])\s*([0-9.]+%?)` +
+    String.raw`(?:\s*\/\s*(\S+?))?\s+every\s+(\S+)`,
+  "i",
+);
+
+/** A range after `at` written any other way, so the usage can say what is missing. */
+const INDEX_START = new RegExp(String.raw`\s+at\s+${CELL}:${CELL}`, "i");
+
+/** Where a floating rate's fixings are and how to read them, before the sheet is. */
+interface IndexClause {
+  readonly range: RangeRef;
+  readonly margin: number;
+  readonly perYear: number;
+  readonly every: number;
+  readonly floor: number | undefined;
+  readonly cap: number | undefined;
+}
 
 interface AmortiseCommand {
   readonly principal: number;
+  /** The periodic rate, or NaN when the rate follows an index instead. */
   readonly rate: number;
   readonly periods: number;
   /** What is still owed at the end, as a positive amount. */
@@ -341,6 +377,8 @@ interface AmortiseCommand {
   readonly into?: string | undefined;
   /** Rate changes, in the order they were written. */
   readonly steps: readonly RateStep[];
+  /** Present when the rate follows an index read off the sheet. */
+  readonly index: IndexClause | undefined;
 }
 
 /**
@@ -402,6 +440,63 @@ export function parseAmortiseCommand(tail: string): AmortiseCommand | string {
   }
   rest = rest.replace(stepPattern, "");
 
+  // `floor` and `cap` belong to an index, and are lifted out wherever they
+  // were written so either may come before the balloon or after it.
+  const bound = (word: string): number | null | undefined => {
+    const pattern = new RegExp(String.raw`\s+${word}\s+(\S+)`, "i");
+    const found = pattern.exec(rest);
+    if (found === null) return undefined;
+    rest = rest.slice(0, found.index) + rest.slice(found.index + found[0].length);
+    return rate_(found[1]!);
+  };
+  const floorQuoted = bound("floor");
+  if (floorQuoted === null) return "not a rate for the floor";
+  const capQuoted = bound("cap");
+  if (capQuoted === null) return "not a rate for the cap";
+
+  let indexQuoted: Omit<IndexClause, "floor" | "cap"> | undefined;
+  const indexMatch = INDEX_CLAUSE.exec(rest);
+  if (indexMatch !== null) {
+    let range: RangeRef;
+    try {
+      range = normalizeRange(parseA1Range(indexMatch[1]!));
+    } catch {
+      return `not a block of cells: ${indexMatch[1]}`;
+    }
+    const margin = rate_(indexMatch[3]!);
+    if (margin === null) return `not a margin: ${indexMatch[3]}`;
+    let perYear = 1;
+    if (indexMatch[4] !== undefined) {
+      const divisor = Number(indexMatch[4]);
+      if (!Number.isFinite(divisor) || divisor <= 0) {
+        return `not a number of periods a year: ${indexMatch[4]}`;
+      }
+      perYear = divisor;
+    }
+    const every = Number(indexMatch[5]);
+    if (!Number.isInteger(every) || every < 1) {
+      return `not a number of periods between resets: ${indexMatch[5]}`;
+    }
+    indexQuoted = {
+      range,
+      margin: (indexMatch[2] === "-" ? -margin : margin) / perYear,
+      perYear,
+      every,
+    };
+    rest =
+      rest.slice(0, indexMatch.index) +
+      rest.slice(indexMatch.index + indexMatch[0].length);
+  } else if (INDEX_START.test(rest)) {
+    return "an index is written with its margin and how often it resets: at B2:B31 + 2.25%/12 every 12";
+  }
+
+  if (indexQuoted === undefined && (floorQuoted !== undefined || capQuoted !== undefined)) {
+    return "a floor and a cap belong to a rate that follows an index";
+  }
+  if (indexQuoted !== undefined && quotedSteps.length > 0) {
+    return "a rate that follows an index does not also take written steps";
+  }
+
   let balloon = 0;
   const balloonMatch = /\s+balloon\s+(\S+)$/i.exec(rest);
   if (balloonMatch !== null) {
@@ -409,6 +504,32 @@ export function parseAmortiseCommand(tail: string): AmortiseCommand | string {
     if (amount === null) return `not an amount: ${balloonMatch[1]}`;
     balloon = amount;
     rest = rest.slice(0, balloonMatch.index);
+  }
+
+  if (indexQuoted !== undefined) {
+    const floating = /^(\S+)\s+over\s+(\S+)$/i.exec(rest.trim());
+    if (floating === null) return AMORTISE_USAGE;
+    const principal = amount_(floating[1]!);
+    if (principal === null) return `not an amount: ${floating[1]}`;
+    const periods = Number(floating[2]);
+    if (!Number.isInteger(periods) || periods < 1) {
+      return `not a whole number of periods: ${floating[2]}`;
+    }
+    const perYear = indexQuoted.perYear;
+    return {
+      principal,
+      rate: Number.NaN,
+      periods,
+      balloon,
+      type,
+      into,
+      steps: [],
+      index: {
+        ...indexQuoted,
+        floor: floorQuoted === undefined ? undefined : floorQuoted / perYear,
+        cap: capQuoted === undefined ? undefined : capQuoted / perYear,
+      },
+    };
   }
 
   const main =
@@ -445,7 +566,38 @@ export function parseAmortiseCommand(tail: string): AmortiseCommand | string {
     type,
     into,
     steps,
+    index: undefined,
   };
+}
+
+/**
+ * Read a floating rate's fixings off the sheet, as periodic rates.
+ *
+ * A line of cells only: a block has no single order to read a curve in, and
+ * guessing rows-first is how a curve comes out transposed without a murmur.
+ * Every cell has to hold a number, and the first that does not is named,
+ * since a blank in a curve is a missing fixing rather than a zero one.
+ */
+function readFixings(book: Workbook, range: RangeRef, perYear: number): number[] | string {
+  if (rangeHeight(range) > 1 && rangeWidth(range) > 1) {
+    return `${formatRange(range)} is a block; the fixings have to be one row or one column`;
+  }
+  const fixings: number[] = [];
+  for (const coord of iterateRange(range)) {
+    const value = book.getValue(coord);
+    const where = formatA1({ ...coord, colAbsolute: false, rowAbsolute: false });
+    if (typeof value !== "number") {
+      const held =
+        value === null
+          ? "is blank"
+          : typeof value === "object"
+            ? `holds ${value.code}`
+            : `holds ${typeof value === "string" ? "text" : "a logical"}`;
+      return `${where} ${held}, and every fixing has to be a number`;
+    }
+    fixings.push(value / perYear);
+  }
+  return fixings;
 }
 
 function amount_(text: string): number | null {
@@ -480,15 +632,40 @@ export function amortiseCommand(
       fv: -parsed.balloon,
       type: parsed.type,
     };
-    const schedule =
-      parsed.steps.length > 0
-        ? steppedSchedule(terms, parsed.steps)
-        : amortisationSchedule(terms);
+    let unread = "";
+    let schedule: Schedule;
+    if (parsed.index !== undefined) {
+      const clause = parsed.index;
+      const fixings = readFixings(book, clause.range, clause.perYear);
+      if (typeof fixings === "string") return ink.bad(`  ${fixings}`);
+      const index: IndexedRate = {
+        fixings,
+        margin: clause.margin,
+        every: clause.every,
+        ...(clause.floor === undefined ? {} : { indexFloor: clause.floor }),
+        ...(clause.cap === undefined ? {} : { rateCap: clause.cap }),
+      };
+      schedule = indexedSchedule(
+        { nper: terms.nper, pv: terms.pv, fv: terms.fv, type: terms.type },
+        index,
+      );
+      const read = indexedSteps(schedule.periods.length, index).fixingsRead;
+      if (read < fixings.length) {
+        unread = `  ${read} of the ${fixings.length} fixings in ${formatRange(clause.range)} read; the term ends before the rest`;
+      }
+    } else {
+      schedule =
+        parsed.steps.length > 0
+          ? steppedSchedule(terms, parsed.steps)
+          : amortisationSchedule(terms);
+    }
     if (parsed.into !== undefined) {
       const { cells } = writeSchedule(book, parsed.into, schedule);
-      return `  ${cells} cell(s) written at ${parsed.into}`;
+      const written = `  ${cells} cell(s) written at ${parsed.into}`;
+      return unread === "" ? written : `${written}\n${ink.dim(unread)}`;
     }
-    return renderSchedule(schedule, ink);
+    const table = renderSchedule(schedule, ink);
+    return unread === "" ? table : `${table}\n${ink.dim(unread)}`;
   } catch (error) {
     if (error instanceof ScheduleError) return ink.bad(`  ${error.message}`);
     throw error;
