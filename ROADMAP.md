@@ -1071,3 +1071,20 @@ tree green and the public API usable.
 - [x] The known-gaps line about writing rate steps out by hand is narrowed to
       what is left: no lookback between a fixing and its period, and no cap on
       a single adjustment
+
+## Phase 58 — The shell reads an index off the sheet
+
+- [x] `.amortise 500000 at B2:B6 + 2.25%/12 every 12 over 60` reads annual
+      fixings from a row or a column and divides them, the margin, the floor
+      and the cap by the payments a year, as the loan's own rate is divided
+- [x] A blank, text, a logical or an error among the fixings is refused by
+      cell, since a blank in a curve is a missing fixing rather than a zero.
+      A block of more than one row and column is refused, having no single
+      order to read
+- [x] `floor` and `cap` go anywhere after the term; on a fixed rate they are
+      refused, and an index does not combine with written `then` steps
+- [x] A range longer than the term is read as far as the term goes and the
+      schedule says how many fixings that was. Changing a fixing in the sheet
+      and running the line again prices the loan on the new curve
+- [x] The README's transcript is replayed through the shell by a test and
+      compared line for line
