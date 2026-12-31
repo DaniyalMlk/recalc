@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   ScheduleError,
@@ -251,5 +252,49 @@ describe("against a walk that knows nothing about steps", () => {
       // Interest is negative in the sign convention, so more is lower.
       expect(raised.totalInterest).toBeLessThan(base.totalInterest);
     }
+  });
+});
+
+describe("the README's indexed-loan figures", () => {
+  /** The README collapsed to single spaces, since its prose wraps anywhere. */
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  const loan = { nper: 60, pv: 500_000, fv: 0, type: 0 } as const;
+  const fixings = [0.053, 0.044, 0.039, 0.036, 0.035].map((r) => r / 12);
+  const margin = 0.0225 / 12;
+  const money = (n: number): string => n.toFixed(2);
+
+  it("prints the segments and the interest the example computes", () => {
+    const schedule = indexedSchedule(loan, { fixings, margin, every: 12 });
+    const pairs = schedule.segments.map((s) => `[${s.from}, ${money(s.payment)}]`).join(", ");
+    expect(readme).toContain(`// [${pairs}]`);
+    expect(readme).toContain(`schedule.totalInterest; // ${money(schedule.totalInterest)}`);
+  });
+
+  it("states what the curve raised by a point costs", () => {
+    const base = indexedSchedule(loan, { fixings, margin, every: 12 });
+    const raised = indexedSchedule(loan, {
+      fixings: fixings.map((r) => r + 0.01 / 12),
+      margin,
+      every: 12,
+    });
+    const extra = (base.totalInterest - raised.totalInterest).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    expect(readme).toContain(`raised by one point costs ${extra} more interest`);
+  });
+
+  it("counts the floored loan's segments, and its rate, as the prose does", () => {
+    const falling = [0.053, 0.044, 0.009, -0.001, 0.002].map((r) => r / 12);
+    const floored = indexedSchedule(loan, { fixings: falling, margin, every: 12, indexFloor: 0.005 / 12 });
+    const bare = indexedSchedule(loan, { fixings: falling, margin, every: 12 });
+    const words = ["zero", "one", "two", "three", "four", "five"];
+    expect(readme).toContain(
+      `the loan has ${words[floored.segments.length]} segments rather than ${words[bare.segments.length]}`,
+    );
+    const last = floored.segments.at(-1)!;
+    expect(last.from).toBe(37);
+    expect(`${(last.rate * 1200).toFixed(2)}%`).toBe("2.75%");
+    expect(readme).toContain("is 2.75% in both years");
   });
 });

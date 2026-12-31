@@ -514,6 +514,37 @@ charged while the balance is still large. The high-rate-first loan has the
 larger payment and still amortises more slowly, since more of each payment is
 interest.
 
+A floating-rate loan is the same schedule with its steps read off an index
+rather than written out. Give the fixings, the margin and how many periods
+pass between resets, and the curve becomes the steps:
+
+```ts
+import { indexedSchedule } from "recalc-formula";
+
+const loan = { nper: 60, pv: 500_000, fv: 0, type: 0 } as const;
+const fixings = [0.053, 0.044, 0.039, 0.036, 0.035].map((r) => r / 12);
+const schedule = indexedSchedule(loan, { fixings, margin: 0.0225 / 12, every: 12 });
+
+schedule.segments.map((s) => [s.from, s.payment]);
+// [[1, -10030.86], [13, -9857.60], [25, -9784.63], [37, -9754.83], [49, -9749.62]]
+schedule.totalInterest; // -90130.38
+```
+
+Running the same loan against a different curve is passing different
+fixings: the curve above raised by one point costs 14,170.08 more interest
+over the five years. Fixings past the last reset the term reaches are not
+read, so one long curve can price loans of several terms.
+
+A floor is written on the index, as loan floors are, so the margin is always
+earned on top of it. On a curve that falls to 0.9%, −0.1% and 0.2% in years
+three to five, `indexFloor: 0.005 / 12` reads the last two as 0.5%, the rate
+is 2.75% in both years, and the loan has four segments rather than five. A
+reset that leaves the all-in rate where it was is not a step, so segments
+count rate changes. A cap, `rateCap`, bounds the all-in rate rather than the
+index. Payments in advance are refused for an indexed loan even when the
+curve happens to be flat, since whether a loan can be laid out at all should
+not depend on where the index went.
+
 Payments in advance are a schedule too, read in the order the payment actually
 happens:
 
