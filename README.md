@@ -51,6 +51,7 @@ which runs in CI and exits non-zero if any of them moves:
 | `MINVERSE(A)` multiplied back by `A`, against the identity matrix | below 1e-14, in every entry |
 | `COUPPCD` and `COUPNCD` against a published transcript of a reference spreadsheet, over month ends and the days either side of them | exact agreement on all 24 cases — 4 month ends under the end-of-month rule and 20 neighbours that must stay off it |
 | A schedule whose steps name the rate it already had, against the single-rate builder over 360 rows and five resets | below 1e-14 of the principal — and 12% apart when the same two rates come in the other order, which is why the agreement is a check |
+| A floating loan over 360 monthly resets, its index floored 97 times and its rate capped 13, against a walk that re-prices each reset and knows nothing about steps | below 1e-14 of the principal — and the same floor read on the all-in rate instead charges 12% less interest, which is why the agreement is a check |
 | The accrual `ACCRINT` sums over quasi-coupon periods against `YEARFRAC` over the same span, on the three bases where the two must agree | below 1e-15 over 6,540 cases — and past 2% on the two bases where they must not, which is why the agreement is a check |
 | A model written to a document and read back, against the same model through CSV | all 27 displays identical, 10 formulas, 9 formats, 1 name and 2 scenarios carried — through CSV, 10 formulas survive and the 9 formats, 1 name and 2 scenarios do not |
 

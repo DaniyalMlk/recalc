@@ -28,8 +28,10 @@ import { yearFraction } from "../src/date/daycount.js";
 import { accruedYears } from "../src/functions/bonds.js";
 import {
   amortisationSchedule,
+  indexedSchedule,
   steppedSchedule,
 } from "../src/analysis/amortisation.js";
+import type { IndexedRate } from "../src/analysis/amortisation.js";
 import type { LoanTerms } from "../src/functions/amortisation.js";
 import { COUPON_REFERENCE } from "./coupon-reference.js";
 import { ScenarioSet } from "../src/analysis/scenarios.js";
@@ -520,6 +522,114 @@ function steppedScheduleAgrees(): Check {
   };
 }
 
+/**
+ * A monthly index that wanders, deterministically, from 0.1% between −1% and
+ * 9% a year. Seeded rather than random so the row is the same everywhere, and
+ * chosen to cross the floor and the cap the row is about.
+ */
+export function wanderingIndex(months: number, seed = 2026): number[] {
+  let state = seed >>> 0;
+  let level = 0.001;
+  const fixings: number[] = [];
+  for (let month = 0; month < months; month++) {
+    state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+    level = Math.min(0.09, Math.max(-0.01, level + (state / 2 ** 32 - 0.5) * 0.006));
+    fixings.push(level / 12);
+  }
+  return fixings;
+}
+
+/**
+ * Walk a floating loan a period at a time, re-pricing the payment at each
+ * reset as the level annuity on what is owed over the periods left.
+ *
+ * It knows nothing about steps or segments, and it chains, so it is a
+ * different route to the same balances. `floorOn` says which quantity the
+ * floor is read on, which is the convention the row tests.
+ */
+export function walkFloatingLoan(
+  pv: number,
+  periods: number,
+  index: IndexedRate,
+  floorOn: "index" | "all-in",
+): { closing: number[]; interest: number } {
+  const floor = index.indexFloor ?? -Infinity;
+  const cap = index.rateCap ?? Infinity;
+  const closing: number[] = [];
+  let balance = pv;
+  let payment = 0;
+  let interest = 0;
+  for (let period = 1; period <= periods; period++) {
+    const fixing = index.fixings[Math.floor((period - 1) / index.every)]!;
+    const allIn =
+      floorOn === "index"
+        ? Math.max(fixing, floor) + index.margin
+        : Math.max(fixing + index.margin, floor);
+    const rate = Math.min(allIn, cap);
+    if ((period - 1) % index.every === 0) {
+      const left = periods - period + 1;
+      payment = rate === 0 ? balance / left : (balance * rate) / (1 - (1 + rate) ** -left);
+    }
+    interest += balance * rate;
+    balance = balance * (1 + rate) - payment;
+    closing.push(balance);
+  }
+  return { closing, interest };
+}
+
+/**
+ * An indexed loan against the walk, on a curve that crosses both bounds.
+ *
+ * The agreement alone would also hold of a builder that read the floor on the
+ * wrong quantity, if the walk made the same mistake. So the row reports what
+ * reading it on the all-in rate instead costs on the same curve, and requires
+ * the floor and the cap each to bind somewhere: a curve that never reaches
+ * them cannot tell anything about where they sit.
+ */
+function indexedScheduleAgrees(): Check {
+  const pv = 300_000;
+  const periods = 360;
+  const index: IndexedRate = {
+    fixings: wanderingIndex(periods),
+    margin: 0.0175 / 12,
+    every: 1,
+    indexFloor: 0,
+    rateCap: 0.0425 / 12,
+  };
+  const schedule = indexedSchedule({ nper: periods, pv, fv: 0, type: 0 }, index);
+  const walked = walkFloatingLoan(pv, periods, index, "index");
+  const misread = walkFloatingLoan(pv, periods, index, "all-in");
+
+  let worst = 0;
+  schedule.periods.forEach((row, i) => {
+    worst = Math.max(worst, Math.abs(row.closing - walked.closing[i]!) / pv);
+  });
+  const floored = index.fixings.filter((fixing) => fixing < 0).length;
+  const capped = index.fixings.filter(
+    (fixing) => Math.max(fixing, 0) + index.margin > index.rateCap!,
+  ).length;
+  const interest = -schedule.totalInterest;
+  const spread = (interest - misread.interest) / interest;
+
+  const ok = worst < 1e-14 && floored > 0 && capped > 0 && spread > 0.05;
+  return {
+    label:
+      `A floating loan over 360 monthly resets, its index floored ${floored} times ` +
+      `and its rate capped ${capped}, against a walk that re-prices each reset ` +
+      "and knows nothing about steps",
+    result:
+      "below 1e-14 of the principal — and the same floor read on the all-in " +
+      `rate instead charges ${Math.round(spread * 100)}% less interest, which is ` +
+      "why the agreement is a check",
+    ok,
+    ...(ok
+      ? {}
+      : {
+          complaint: `residue ${worst} against 1e-14; floored ${floored}, capped ${capped}; spread ${spread}`,
+        }),
+  };
+}
+
 /** Every row of the evidence table, in the order the README prints them. */
 export function measure(): readonly Check[] {
   return [
@@ -532,6 +642,7 @@ export function measure(): readonly Check[] {
     inverseRoundTrip(),
     scheduleMatchesReference(),
     steppedScheduleAgrees(),
+    indexedScheduleAgrees(),
     accrualTelescopes(),
     documentCarriesTheModel(),
   ];
