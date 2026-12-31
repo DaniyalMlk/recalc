@@ -39,10 +39,14 @@ export {
   MAX_SCHEDULE_PERIODS,
   ScheduleError,
   amortisationSchedule,
+  indexedSchedule,
+  indexedSteps,
   steppedSchedule,
   writeSchedule,
 } from "./amortisation.js";
 export type {
+  IndexedRate,
+  IndexedSteps,
   RateSegment,
   RateStep,
   Schedule,

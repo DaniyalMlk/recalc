@@ -368,6 +368,138 @@ export function steppedSchedule(
   };
 }
 
+/**
+ * A rate written as an index plus a margin, reset at a fixed interval.
+ *
+ * Every rate here is periodic, as `LoanTerms.rate` is: a published annual
+ * series is divided by the number of payments in a year before it arrives.
+ */
+export interface IndexedRate {
+  /**
+   * The index at each reset, in order. The first sets the rate from period 1,
+   * the second from period `1 + every`, and so on. Fixings past the last
+   * reset the term reaches are not read, so one curve can price loans of
+   * several terms.
+   */
+  readonly fixings: readonly number[];
+  /** Added to every fixing. */
+  readonly margin: number;
+  /** Periods between resets: 1 resets every period, 12 once a year monthly. */
+  readonly every: number;
+  /**
+   * The lowest the index is read as, before the margin is added. Loan floors
+   * are written on the index, so a margin is always earned on top of one.
+   */
+  readonly indexFloor?: number;
+  /** The highest the all-in rate, index plus margin, may reach. */
+  readonly rateCap?: number;
+}
+
+/** What an indexed rate comes to: the opening rate and the changes from it. */
+export interface IndexedSteps {
+  readonly rate: number;
+  readonly steps: readonly RateStep[];
+  /** How many fixings the term read, which may be fewer than were given. */
+  readonly fixingsRead: number;
+}
+
+/**
+ * Turn index fixings into the rate a loan opens at and the steps it takes.
+ *
+ * A reset whose all-in rate equals the one before it is not a step. The loan
+ * would re-amortise to the payment it already has, so the only thing such a
+ * step could add is a segment boundary that marks nothing, and a reader
+ * counting segments to count rate changes would count it.
+ */
+export function indexedSteps(count: number, index: IndexedRate): IndexedSteps {
+  const { fixings, margin, every, indexFloor, rateCap } = index;
+  if (!Number.isInteger(every) || every < 1) {
+    throw new ScheduleError(
+      `an index resets every whole number of periods, one or more, not ${every}`,
+    );
+  }
+  if (!Number.isFinite(margin)) {
+    throw new ScheduleError("the margin must be a finite number");
+  }
+  if (indexFloor !== undefined && !Number.isFinite(indexFloor)) {
+    throw new ScheduleError("the index floor must be a finite number");
+  }
+  if (rateCap !== undefined && !Number.isFinite(rateCap)) {
+    throw new ScheduleError("the rate cap must be a finite number");
+  }
+  if (
+    indexFloor !== undefined &&
+    rateCap !== undefined &&
+    indexFloor + margin > rateCap
+  ) {
+    throw new ScheduleError(
+      `the index floor plus the margin, ${indexFloor + margin}, is above ` +
+        `the rate cap, ${rateCap}, so no fixing could satisfy both`,
+    );
+  }
+  const needed = Math.ceil(count / every);
+  if (fixings.length < needed) {
+    throw new ScheduleError(
+      `a loan of ${count} periods resetting every ${every} needs ${needed} ` +
+        `fixings and was given ${fixings.length}`,
+    );
+  }
+
+  const allIn = (fixing: number, at: number): number => {
+    if (!Number.isFinite(fixing)) {
+      throw new ScheduleError(`fixing ${at + 1} is not a finite number`);
+    }
+    const floored = indexFloor === undefined ? fixing : Math.max(fixing, indexFloor);
+    const rate = floored + margin;
+    return rateCap === undefined ? rate : Math.min(rate, rateCap);
+  };
+
+  const rate = allIn(fixings[0]!, 0);
+  const steps: RateStep[] = [];
+  let previous = rate;
+  for (let reset = 1; reset < needed; reset++) {
+    const next = allIn(fixings[reset]!, reset);
+    if (next !== previous) steps.push({ from: 1 + reset * every, rate: next });
+    previous = next;
+  }
+  return { rate, steps, fixingsRead: needed };
+}
+
+/**
+ * Build the schedule of a loan whose rate follows an index.
+ *
+ * The fixings become steps and the stepped builder does the rest, so an
+ * indexed loan re-amortises at each reset exactly as a written-out one does,
+ * and the two can be checked against each other row for row.
+ *
+ * Payments in advance are refused outright rather than only when a fixing
+ * happens to move. A flat curve would otherwise build and a moving one would
+ * not, and whether a loan can be laid out at all should not depend on where
+ * the index went.
+ */
+export function indexedSchedule(
+  loan: Omit<LoanTerms, "rate">,
+  index: IndexedRate,
+): Schedule {
+  if (loan.type === 1) {
+    throw new ScheduleError(
+      "an indexed rate and payments in advance do not combine, for the reason " +
+        "a rate step and payments in advance do not",
+    );
+  }
+  const count = Math.trunc(loan.nper);
+  if (count < 1) {
+    throw new ScheduleError("a schedule needs at least one period");
+  }
+  if (count > MAX_SCHEDULE_PERIODS) {
+    throw new ScheduleError(
+      `a schedule of ${count} periods is above the limit of ${MAX_SCHEDULE_PERIODS}`,
+    );
+  }
+  const { rate, steps } = indexedSteps(count, index);
+  return steppedSchedule({ ...loan, rate }, steps);
+}
+
 const HEADERS = [
   "Period",
   "Opening",
