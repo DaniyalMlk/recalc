@@ -40,7 +40,14 @@ describe("reading an index clause", () => {
       every: 12,
       floor: 0.005 / 12,
       cap: 0.09 / 12,
+      adjust: undefined,
     });
+  });
+
+  it("divides an adjustment cap by the payments a year too", () => {
+    const parsed = parseAmortiseCommand("500000 at B2:B6 + 2.25%/12 every 12 over 60 adjust 1%");
+    if (typeof parsed === "string") throw new Error(parsed);
+    expect(parsed.index?.adjust).toBe(0.01 / 12);
   });
 
   it("reads a margin below the index, and a loan with one payment a year", () => {
@@ -67,6 +74,8 @@ describe("reading an index clause", () => {
     ["1000 at A1:A3 + 1% every 1 over 3 cap x", /rate for the cap/],
     ["1000 at 5% over 3 floor 1%", /belong to a rate that follows an index/],
     ["1000 at 5% over 3 cap 9%", /belong to a rate that follows an index/],
+    ["1000 at 5% over 3 adjust 2%", /belong to a rate that follows an index/],
+    ["1000 at A1:A3 + 1% every 1 over 3 adjust x", /rate for the adjustment cap/],
     ["1000 at A1:A3 + 1% every 1 over 3 then 7% from 2", /does not also take written steps/],
     ["1000 at A1:A3 + 1% every 1 over 2.5", /whole number of periods: 2\.5/],
   ])("refuses %s", (line, message) => {
@@ -145,6 +154,18 @@ describe("the command against the sheet", () => {
     });
     expect(book.getValue("E50")).toBe(floored.periods[48]!.rate);
     expect(book.getValue("E50")).toBe(book.getValue("E38"));
+  });
+
+  it("limits each reset by the adjustment cap, as the library does", () => {
+    const book = bookWithCurve();
+    amortiseCommand(book, "500000 at B2:B6 + 2.25%/12 every 12 over 60 adjust 0.5% into D1");
+    const limited = indexedSchedule(loan, { ...index, adjustmentCap: 0.005 / 12 });
+    limited.periods.forEach((row, i) => {
+      expect(book.getValue(`E${i + 2}`)).toBe(row.rate);
+      expect(book.getValue(`J${i + 2}`)).toBe(row.closing);
+    });
+    // 5.3% to 4.4% is a fall of 0.9 points, so the second year is held at 0.5.
+    expect(limited.segments[1]!.rate).toBe(limited.segments[0]!.rate - 0.005 / 12);
   });
 
   it.each<[string, (book: Workbook) => void, RegExp]>([

@@ -341,7 +341,7 @@ function renderTwoWay(table: TwoWayTable, ink: Ink): string {
 const AMORTISE_USAGE =
   "usage: .amortise 250000 at 5.5%/12 over 360 " +
   "[then 7% from 121] [in advance] [balloon 100000] [into D1], " +
-  "or at B2:B31 + 2.25%/12 every 12 [floor 0.5%] [cap 9%] for a rate that follows an index";
+  "or at B2:B31 + 2.25%/12 every 12 [floor 0.5%] [cap 9%] [adjust 2%] for a rate that follows an index";
 
 const CELL = String.raw`\$?[A-Za-z]{1,3}\$?[0-9]{1,7}`;
 
@@ -363,6 +363,7 @@ interface IndexClause {
   readonly every: number;
   readonly floor: number | undefined;
   readonly cap: number | undefined;
+  readonly adjust: number | undefined;
 }
 
 interface AmortiseCommand {
@@ -453,8 +454,10 @@ export function parseAmortiseCommand(tail: string): AmortiseCommand | string {
   if (floorQuoted === null) return "not a rate for the floor";
   const capQuoted = bound("cap");
   if (capQuoted === null) return "not a rate for the cap";
+  const adjustQuoted = bound("adjust");
+  if (adjustQuoted === null) return "not a rate for the adjustment cap";
 
-  let indexQuoted: Omit<IndexClause, "floor" | "cap"> | undefined;
+  let indexQuoted: Omit<IndexClause, "floor" | "cap" | "adjust"> | undefined;
   const indexMatch = INDEX_CLAUSE.exec(rest);
   if (indexMatch !== null) {
     let range: RangeRef;
@@ -490,8 +493,11 @@ export function parseAmortiseCommand(tail: string): AmortiseCommand | string {
     return "an index is written with its margin and how often it resets: at B2:B31 + 2.25%/12 every 12";
   }
 
-  if (indexQuoted === undefined && (floorQuoted !== undefined || capQuoted !== undefined)) {
-    return "a floor and a cap belong to a rate that follows an index";
+  if (
+    indexQuoted === undefined &&
+    (floorQuoted !== undefined || capQuoted !== undefined || adjustQuoted !== undefined)
+  ) {
+    return "a floor, a cap and an adjustment cap belong to a rate that follows an index";
   }
   if (indexQuoted !== undefined && quotedSteps.length > 0) {
     return "a rate that follows an index does not also take written steps";
@@ -528,6 +534,7 @@ export function parseAmortiseCommand(tail: string): AmortiseCommand | string {
         ...indexQuoted,
         floor: floorQuoted === undefined ? undefined : floorQuoted / perYear,
         cap: capQuoted === undefined ? undefined : capQuoted / perYear,
+        adjust: adjustQuoted === undefined ? undefined : adjustQuoted / perYear,
       },
     };
   }
@@ -644,6 +651,7 @@ export function amortiseCommand(
         every: clause.every,
         ...(clause.floor === undefined ? {} : { indexFloor: clause.floor }),
         ...(clause.cap === undefined ? {} : { rateCap: clause.cap }),
+        ...(clause.adjust === undefined ? {} : { adjustmentCap: clause.adjust }),
       };
       schedule = indexedSchedule(
         { nper: terms.nper, pv: terms.pv, fv: terms.fv, type: terms.type },
