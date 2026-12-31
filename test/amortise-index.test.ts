@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { indexedSchedule } from "../src/analysis/amortisation.js";
 import { amortiseCommand, parseAmortiseCommand } from "../src/analysis/commands.js";
 import { parseA1Range } from "../src/engine/reference.js";
 import { Workbook } from "../src/engine/workbook.js";
+import { ReplSession } from "../src/repl.js";
 
 /**
  * `.amortise` with a rate that follows an index read off the sheet.
@@ -175,5 +177,41 @@ describe("the command against the sheet", () => {
       "500000 at B2:B6 + 2.25%/12 every 12 over 60 floor 8% cap 9%",
     );
     expect(crossed).toMatch(/above the rate cap/);
+  });
+});
+
+describe("the README's floating-rate transcript", () => {
+  it("is what the shell prints for those lines, line for line", () => {
+    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+    const start = readme.indexOf("recalc> .amortise 500000 at B2:B6");
+    expect(start).toBeGreaterThan(0);
+    const block = readme.slice(start, readme.indexOf("```", start)).trimEnd();
+
+    const session = new ReplSession();
+    for (const [cell, rate] of [["B2", "5.3%"], ["B3", "4.4%"], ["B4", "3.9%"], ["B5", "3.6%"], ["B6", "3.5%"]]) {
+      session.handle(`${cell} = ${rate}`);
+    }
+    // The transcript's own command lines, replayed in order.
+    const commands = block.split("\n").filter((line) => line.startsWith("recalc> "));
+    expect(commands).toHaveLength(3);
+    const printed = commands
+      .map((line) => {
+        const out = String(session.handle(line.slice("recalc> ".length)) ?? "")
+          .replace(/\x1b\[[0-9;]*m/g, "")
+          .split("\n")
+          .map((row) => row.trimEnd())
+          .join("\n");
+        return `${line}\n${out}`;
+      })
+      .join("\n\n");
+    expect(block).toBe(printed);
+  });
+
+  it("quotes the over-36 note as the shell prints it", () => {
+    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+    const out = amortiseCommand(bookWithCurve(), "500000 at B2:B6 + 2.25%/12 every 12 over 36");
+    const note = out.split("\n").at(-1)!.trim();
+    expect(note).toBe("3 of the 5 fixings in B2:B6 read; the term ends before the rest");
+    expect(readme).toContain(`over 36 periods the same line ends \`${note}\``);
   });
 });

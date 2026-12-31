@@ -545,6 +545,44 @@ index. Payments in advance are refused for an indexed loan even when the
 curve happens to be flat, since whether a loan can be laid out at all should
 not depend on where the index went.
 
+From the shell the fixings are read off the sheet, a row or a column of annual
+rates, and the loan is written the way a term sheet writes it: the index plus
+the margin, over the payments a year, and how often it resets. With 5.3%,
+4.4%, 3.9%, 3.6% and 3.5% in `B2:B6`:
+
+```
+recalc> .amortise 500000 at B2:B6 + 2.25%/12 every 12 over 60
+     period     rate    opening     payment    interest   principal    closing
+          1  0.6292%     500000  -10030.858  -3145.8333  -6885.0251  493114.97
+          2  0.6292%  493114.97  -10030.858  -3102.5151  -6928.3434  486186.63
+          3  0.6292%  486186.63  -10030.858  -3058.9242  -6971.9342   479214.7
+          4  0.6292%   479214.7  -10030.858  -3015.0591  -7015.7993   472198.9
+          5  0.6292%   472198.9  -10030.858  -2970.9181  -7059.9404  465138.96
+          6  0.6292%  465138.96  -10030.858  -2926.4993  -7104.3592   458034.6
+  … 48 more
+         55  0.4792%  57529.063  -9749.6195   -275.6601  -9473.9594  48055.104
+         56  0.4792%  48055.104  -9749.6195  -230.26404  -9519.3555  38535.749
+         57  0.4792%  38535.749  -9749.6195  -184.65046   -9564.969   28970.78
+         58  0.4792%   28970.78  -9749.6195  -138.81832  -9610.8012  19359.978
+         59  0.4792%  19359.978  -9749.6195  -92.766563  -9656.8529  9703.1254
+         60  0.4792%  9703.1254  -9749.6195  -46.494142  -9703.1254          0
+      total                      -590130.38  -90130.375     -500000
+
+recalc> B4 =
+  B4  (blank)
+
+recalc> .amortise 500000 at B2:B6 + 2.25%/12 every 12 over 60
+  B4 is blank, and every fixing has to be a number
+```
+
+A blank among the fixings is a missing fixing, not a zero one, so it is
+refused by cell, as text and errors are. A block of more than one row and
+column is refused too: it has no single order to read a curve in. A range
+longer than the term is read only as far as the term goes, and the schedule
+says so underneath: over 36 periods the same line ends `3 of the 5 fixings in
+B2:B6 read; the term ends before the rest`. `floor` and `cap` go after the
+term in either order, and an index does not combine with written `then` steps.
+
 Payments in advance are a schedule too, read in the order the payment actually
 happens:
 
