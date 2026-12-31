@@ -1049,3 +1049,25 @@ tree green and the public API usable.
       count is the figure the README quotes
 - [x] Unknown modes, a block as the search line, a returned block of the wrong
       length and a wildcard asked to halve are each `#VALUE!` saying which
+
+## Phase 57 — Schedules whose rate resets off an index
+
+- [x] `indexedSchedule` builds a loan from index fixings, a margin and the
+      number of periods between resets. The fixings become rate steps and the
+      stepped builder lays the loan out, so an indexed loan and the same loan
+      written out by hand agree row for row
+- [x] A reset that leaves the all-in rate where it was is not a step, so a
+      schedule's segments count rate changes rather than resets
+- [x] A floor acts on the index and a cap on the all-in rate, as each is
+      written on a loan. A floor and margin above the cap is refused, saying
+      by how much
+- [x] A curve too short for the term is refused, naming how many fixings were
+      needed; fixings past the last reset are not read, so one curve prices
+      loans of several terms. Payments in advance are refused whatever the
+      curve does
+- [x] Checked against a period-by-period walk that re-prices the payment at
+      each reset and knows nothing about steps, over five curves with a floor
+      and a cap, and the README's figures are recomputed by a test
+- [x] The known-gaps line about writing rate steps out by hand is narrowed to
+      what is left: no lookback between a fixing and its period, and no cap on
+      a single adjustment

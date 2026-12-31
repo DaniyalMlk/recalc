@@ -1,0 +1,300 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  ScheduleError,
+  amortisationSchedule,
+  indexedSchedule,
+  indexedSteps,
+  steppedSchedule,
+} from "../src/analysis/amortisation.js";
+import type { IndexedRate, Schedule } from "../src/analysis/amortisation.js";
+import type { LoanTerms } from "../src/functions/amortisation.js";
+
+/**
+ * Loans whose rate is an index plus a margin.
+ *
+ * The builder is a translation into rate steps followed by the stepped
+ * builder, so most of what can go wrong is in the translation: which period a
+ * fixing lands on, what a floor and a cap act on, and when a fixing is not a
+ * change at all. The last group checks the result against a walk that knows
+ * nothing about steps.
+ */
+
+const LOAN: Omit<LoanTerms, "rate"> = { nper: 360, pv: 200_000, fv: 0, type: 0 };
+const COLUMNS = ["opening", "payment", "interest", "principal", "closing"] as const;
+
+function widestGap(left: Schedule, right: Schedule): number {
+  expect(left.periods.length).toBe(right.periods.length);
+  let worst = 0;
+  for (let i = 0; i < left.periods.length; i++) {
+    for (const column of COLUMNS) {
+      worst = Math.max(worst, Math.abs(left.periods[i]![column] - right.periods[i]![column]));
+    }
+  }
+  return worst;
+}
+
+/** A small seeded generator, so a failing curve can be reproduced. */
+function generator(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+/** An annual index wandering between roughly 0% and 8%, made monthly. */
+function curve(seed: number, length: number): number[] {
+  const next = generator(seed);
+  const out: number[] = [];
+  let level = 0.04;
+  for (let i = 0; i < length; i++) {
+    level = Math.min(0.08, Math.max(0, level + (next() - 0.5) * 0.01));
+    out.push(level / 12);
+  }
+  return out;
+}
+
+describe("indexedSteps", () => {
+  it("lands the k-th fixing on period 1 + k * every", () => {
+    const { rate, steps } = indexedSteps(10, {
+      fixings: [0.01, 0.02, 0.03],
+      margin: 0.005,
+      every: 4,
+    });
+    // Written as the sums the builder forms, since 0.03 + 0.005 is not 0.035.
+    expect(rate).toBe(0.01 + 0.005);
+    expect(steps).toEqual([
+      { from: 5, rate: 0.02 + 0.005 },
+      { from: 9, rate: 0.03 + 0.005 },
+    ]);
+  });
+
+  it("does not step where the all-in rate does not move", () => {
+    const { steps } = indexedSteps(9, {
+      fixings: [0.01, 0.01, 0.02],
+      margin: 0.001,
+      every: 3,
+    });
+    expect(steps).toEqual([{ from: 7, rate: 0.02 + 0.001 }]);
+  });
+
+  it("floors the index before the margin, so the margin is earned on the floor", () => {
+    const { rate, steps } = indexedSteps(3, {
+      fixings: [-0.002, 0.001, 0.004],
+      margin: 0.002,
+      every: 1,
+      indexFloor: 0,
+    });
+    expect(rate).toBe(0 + 0.002);
+    expect(steps.map((step) => step.rate)).toEqual([0.001 + 0.002, 0.004 + 0.002]);
+  });
+
+  it("caps the all-in rate, not the index", () => {
+    const { rate, steps } = indexedSteps(2, {
+      fixings: [0.004, 0.009],
+      margin: 0.002,
+      every: 1,
+      rateCap: 0.008,
+    });
+    expect(rate).toBe(0.004 + 0.002);
+    expect(steps).toEqual([{ from: 2, rate: 0.008 }]);
+  });
+
+  it("reads two fixings both under the floor as no change", () => {
+    const { steps } = indexedSteps(3, {
+      fixings: [-0.001, -0.003, 0.002],
+      margin: 0.001,
+      every: 1,
+      indexFloor: 0,
+    });
+    expect(steps).toEqual([{ from: 3, rate: 0.002 + 0.001 }]);
+  });
+
+  it("reads only the fixings the term reaches, and says how many", () => {
+    const long = curve(7, 40);
+    const result = indexedSteps(360, { fixings: long, margin: 0, every: 12 });
+    expect(result.fixingsRead).toBe(30);
+    const short = indexedSteps(360, { fixings: long.slice(0, 30), margin: 0, every: 12 });
+    expect(result.steps).toEqual(short.steps);
+  });
+
+  it.each<[string, number, IndexedRate, RegExp]>([
+    ["too few fixings", 360, { fixings: [0.01], margin: 0, every: 12 }, /needs 30 fixings and was given 1/],
+    ["a fractional interval", 12, { fixings: [0.01], margin: 0, every: 1.5 }, /whole number of periods/],
+    ["a zero interval", 12, { fixings: [0.01], margin: 0, every: 0 }, /whole number of periods/],
+    ["a margin that is not a number", 1, { fixings: [0.01], margin: Number.NaN, every: 1 }, /margin/],
+    ["an unusable floor", 1, { fixings: [0.01], margin: 0, every: 1, indexFloor: Infinity }, /index floor/],
+    ["an unusable cap", 1, { fixings: [0.01], margin: 0, every: 1, rateCap: Number.NaN }, /rate cap/],
+    [
+      "a floor and margin above the cap",
+      1,
+      { fixings: [0.01], margin: 0.004, every: 1, indexFloor: 0.002, rateCap: 0.005 },
+      /0\.006.*above the rate cap, 0\.005/,
+    ],
+    ["a fixing that is not a number", 3, { fixings: [0.01, Number.NaN, 0.01], margin: 0, every: 1 }, /fixing 2 /],
+  ])("refuses %s", (_label, count, index, message) => {
+    expect(() => indexedSteps(count, index)).toThrow(ScheduleError);
+    expect(() => indexedSteps(count, index)).toThrow(message);
+  });
+
+  it("accepts a floor and margin exactly at the cap", () => {
+    const result = indexedSteps(1, {
+      fixings: [0.001],
+      margin: 0.003,
+      every: 1,
+      indexFloor: 0.002,
+      rateCap: 0.005,
+    });
+    expect(result.rate).toBe(0.005);
+  });
+});
+
+describe("indexedSchedule", () => {
+  it("is the stepped schedule of the steps it implies, row for row", () => {
+    const index: IndexedRate = { fixings: curve(11, 30), margin: 0.0225 / 12, every: 12 };
+    const { rate, steps } = indexedSteps(360, index);
+    expect(indexedSchedule(LOAN, index)).toEqual(steppedSchedule({ ...LOAN, rate }, steps));
+  });
+
+  it("on a flat curve is the single-rate schedule", () => {
+    const fixings = new Array<number>(30).fill(0.04 / 12);
+    const schedule = indexedSchedule(LOAN, { fixings, margin: 0.015 / 12, every: 12 });
+    expect(schedule.segments).toHaveLength(1);
+    const flat = amortisationSchedule({ ...LOAN, rate: 0.04 / 12 + 0.015 / 12 });
+    expect(widestGap(schedule, flat)).toBeLessThan(1e-8);
+  });
+
+  it("has one segment per rate change and none for a repeated fixing", () => {
+    const fixings = [0.03, 0.03, 0.04, 0.04, 0.05].map((r) => r / 12);
+    const schedule = indexedSchedule({ ...LOAN, nper: 60 }, { fixings, margin: 0, every: 12 });
+    expect(schedule.segments.map((segment) => segment.from)).toEqual([1, 25, 49]);
+  });
+
+  it("retires the loan, or leaves exactly the balloon", () => {
+    const fixings = curve(3, 30);
+    const repaid = indexedSchedule(LOAN, { fixings, margin: 0.002, every: 12 });
+    expect(repaid.periods.at(-1)!.closing).toBe(0);
+    expect(repaid.totalPrincipal).toBeCloseTo(-200_000, 6);
+    const balloon = indexedSchedule({ ...LOAN, fv: -50_000 }, { fixings, margin: 0.002, every: 12 });
+    expect(balloon.periods.at(-1)!.closing).toBe(50_000);
+  });
+
+  it("refuses payments in advance even when the curve is flat", () => {
+    const fixings = new Array<number>(5).fill(0.004);
+    expect(() =>
+      indexedSchedule({ ...LOAN, nper: 5, type: 1 }, { fixings, margin: 0, every: 1 }),
+    ).toThrow(/payments in advance/);
+  });
+
+  it.each([0, 2_001])("refuses a term of %i periods", (nper) => {
+    expect(() =>
+      indexedSchedule({ ...LOAN, nper }, { fixings: [0.01], margin: 0, every: 2_001 }),
+    ).toThrow(ScheduleError);
+  });
+});
+
+describe("against a walk that knows nothing about steps", () => {
+  /**
+   * Period by period: charge the period's rate on the balance, and at each
+   * reset re-price the payment as the level annuity on what is owed over the
+   * periods left. The walk chains, so it carries its own rounding; the bound
+   * below is for that, not for the schedule.
+   */
+  function walk(pv: number, nper: number, index: IndexedRate): number[] {
+    const closing: number[] = [];
+    let balance = pv;
+    let payment = 0;
+    for (let period = 1; period <= nper; period++) {
+      const reset = Math.floor((period - 1) / index.every);
+      let rate = index.fixings[reset]!;
+      if (index.indexFloor !== undefined) rate = Math.max(rate, index.indexFloor);
+      rate += index.margin;
+      if (index.rateCap !== undefined) rate = Math.min(rate, index.rateCap);
+      if ((period - 1) % index.every === 0) {
+        const left = nper - period + 1;
+        payment = rate === 0 ? balance / left : (balance * rate) / (1 - (1 + rate) ** -left);
+      }
+      balance = balance * (1 + rate) - payment;
+      closing.push(balance);
+    }
+    return closing;
+  }
+
+  it.each([1, 2, 3, 4, 5])("agrees on every closing balance, seed %i", (seed) => {
+    const index: IndexedRate = {
+      fixings: curve(seed, 360),
+      margin: 0.0175 / 12,
+      every: seed,
+      indexFloor: 0.005 / 12,
+      rateCap: 0.085 / 12,
+    };
+    const schedule = indexedSchedule(LOAN, index);
+    const walked = walk(LOAN.pv, LOAN.nper, index);
+    let worst = 0;
+    schedule.periods.forEach((row, i) => {
+      worst = Math.max(worst, Math.abs(row.closing - walked[i]!));
+    });
+    // A millionth of a unit of currency on 200,000 over 360 chained rows.
+    expect(worst).toBeLessThan(1e-6);
+    expect(worst).toBeGreaterThan(0);
+  });
+
+  it("charges more interest on every fixing raised, for five curves", () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const fixings = curve(seed, 30);
+      const base = indexedSchedule(LOAN, { fixings, margin: 0, every: 12 });
+      const raised = indexedSchedule(LOAN, {
+        fixings: fixings.map((rate) => rate + 0.0025 / 12),
+        margin: 0,
+        every: 12,
+      });
+      // Interest is negative in the sign convention, so more is lower.
+      expect(raised.totalInterest).toBeLessThan(base.totalInterest);
+    }
+  });
+});
+
+describe("the README's indexed-loan figures", () => {
+  /** The README collapsed to single spaces, since its prose wraps anywhere. */
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  const loan = { nper: 60, pv: 500_000, fv: 0, type: 0 } as const;
+  const fixings = [0.053, 0.044, 0.039, 0.036, 0.035].map((r) => r / 12);
+  const margin = 0.0225 / 12;
+  const money = (n: number): string => n.toFixed(2);
+
+  it("prints the segments and the interest the example computes", () => {
+    const schedule = indexedSchedule(loan, { fixings, margin, every: 12 });
+    const pairs = schedule.segments.map((s) => `[${s.from}, ${money(s.payment)}]`).join(", ");
+    expect(readme).toContain(`// [${pairs}]`);
+    expect(readme).toContain(`schedule.totalInterest; // ${money(schedule.totalInterest)}`);
+  });
+
+  it("states what the curve raised by a point costs", () => {
+    const base = indexedSchedule(loan, { fixings, margin, every: 12 });
+    const raised = indexedSchedule(loan, {
+      fixings: fixings.map((r) => r + 0.01 / 12),
+      margin,
+      every: 12,
+    });
+    const extra = (base.totalInterest - raised.totalInterest).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    expect(readme).toContain(`raised by one point costs ${extra} more interest`);
+  });
+
+  it("counts the floored loan's segments, and its rate, as the prose does", () => {
+    const falling = [0.053, 0.044, 0.009, -0.001, 0.002].map((r) => r / 12);
+    const floored = indexedSchedule(loan, { fixings: falling, margin, every: 12, indexFloor: 0.005 / 12 });
+    const bare = indexedSchedule(loan, { fixings: falling, margin, every: 12 });
+    const words = ["zero", "one", "two", "three", "four", "five"];
+    expect(readme).toContain(
+      `the loan has ${words[floored.segments.length]} segments rather than ${words[bare.segments.length]}`,
+    );
+    const last = floored.segments.at(-1)!;
+    expect(last.from).toBe(37);
+    expect(`${(last.rate * 1200).toFixed(2)}%`).toBe("2.75%");
+    expect(readme).toContain("is 2.75% in both years");
+  });
+});
