@@ -393,6 +393,11 @@ export interface IndexedRate {
   readonly indexFloor?: number;
   /** The highest the all-in rate, index plus margin, may reach. */
   readonly rateCap?: number;
+  /**
+   * The most the all-in rate may move at one reset, up or down, measured
+   * from the rate charged before it rather than from where the index went.
+   */
+  readonly adjustmentCap?: number;
 }
 
 /** What an indexed rate comes to: the opening rate and the changes from it. */
@@ -412,7 +417,7 @@ export interface IndexedSteps {
  * counting segments to count rate changes would count it.
  */
 export function indexedSteps(count: number, index: IndexedRate): IndexedSteps {
-  const { fixings, margin, every, indexFloor, rateCap } = index;
+  const { fixings, margin, every, indexFloor, rateCap, adjustmentCap } = index;
   if (!Number.isInteger(every) || every < 1) {
     throw new ScheduleError(
       `an index resets every whole number of periods, one or more, not ${every}`,
@@ -426,6 +431,12 @@ export function indexedSteps(count: number, index: IndexedRate): IndexedSteps {
   }
   if (rateCap !== undefined && !Number.isFinite(rateCap)) {
     throw new ScheduleError("the rate cap must be a finite number");
+  }
+  if (adjustmentCap !== undefined && !(Number.isFinite(adjustmentCap) && adjustmentCap > 0)) {
+    throw new ScheduleError(
+      `an adjustment cap is a finite amount above zero, not ${adjustmentCap}; ` +
+        "a cap of zero is a fixed rate, and is written as one",
+    );
   }
   if (
     indexFloor !== undefined &&
@@ -454,11 +465,20 @@ export function indexedSteps(count: number, index: IndexedRate): IndexedSteps {
     return rateCap === undefined ? rate : Math.min(rate, rateCap);
   };
 
+  // The adjustment cap is applied last, against the rate actually charged
+  // before. Both ends of that clamp already lie within the floor and the
+  // lifetime cap, so whatever lands between them does too, and the order the
+  // three are applied in cannot put a rate outside either.
+  const adjust = (target: number, previous: number): number =>
+    adjustmentCap === undefined
+      ? target
+      : Math.min(previous + adjustmentCap, Math.max(previous - adjustmentCap, target));
+
   const rate = allIn(fixings[0]!, 0);
   const steps: RateStep[] = [];
   let previous = rate;
   for (let reset = 1; reset < needed; reset++) {
-    const next = allIn(fixings[reset]!, reset);
+    const next = adjust(allIn(fixings[reset]!, reset), previous);
     if (next !== previous) steps.push({ from: 1 + reset * every, rate: next });
     previous = next;
   }
