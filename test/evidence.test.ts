@@ -2,7 +2,14 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { measure, renderTable, type Check } from "../scripts/evidence.js";
+import { indexedSchedule, type IndexedRate } from "../src/analysis/amortisation.js";
+import {
+  measure,
+  renderTable,
+  walkFloatingLoan,
+  wanderingIndex,
+  type Check,
+} from "../scripts/evidence.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const README = readFileSync(join(ROOT, "README.md"), "utf8");
@@ -94,5 +101,47 @@ describe("the prose around the table", () => {
     // counts do not — but they are not evidence, and the README has to go on
     // saying so.
     expect(README).toContain("from one run on an ordinary machine");
+  });
+});
+
+describe("the floating-loan row's own machinery", () => {
+  it("crosses both bounds on the curve the row uses", () => {
+    const fixings = wanderingIndex(360);
+    expect(fixings).toHaveLength(360);
+    expect(fixings.some((fixing) => fixing < 0)).toBe(true);
+    expect(fixings.some((fixing) => fixing + 0.0175 / 12 > 0.0425 / 12)).toBe(true);
+    // Deterministic: the same seed is the same curve.
+    expect(wanderingIndex(360)).toEqual(fixings);
+    expect(wanderingIndex(360, 7)).not.toEqual(fixings);
+  });
+
+  it("walks to the library's balances on another seed and another interval", () => {
+    const index: IndexedRate = {
+      fixings: wanderingIndex(120, 99),
+      margin: 0.02 / 12,
+      every: 3,
+      indexFloor: 0,
+      rateCap: 0.05 / 12,
+    };
+    const schedule = indexedSchedule({ nper: 360, pv: 100_000, fv: 0, type: 0 }, index);
+    const walked = walkFloatingLoan(100_000, 360, index, "index");
+    schedule.periods.forEach((row, i) => {
+      expect(Math.abs(row.closing - walked.closing[i]!)).toBeLessThan(1e-8);
+    });
+    expect(walked.interest).toBeCloseTo(-schedule.totalInterest, 6);
+  });
+
+  it("finds no difference between the two floor readings when the floor never binds", () => {
+    // The contrast the row quotes comes from the curve crossing the floor; on
+    // one that stays above it the two readings are the same loan.
+    const index: IndexedRate = {
+      fixings: new Array<number>(24).fill(0.03 / 12),
+      margin: 0.01 / 12,
+      every: 1,
+      indexFloor: 0,
+    };
+    const onIndex = walkFloatingLoan(10_000, 24, index, "index");
+    const onAllIn = walkFloatingLoan(10_000, 24, index, "all-in");
+    expect(onAllIn).toEqual(onIndex);
   });
 });
