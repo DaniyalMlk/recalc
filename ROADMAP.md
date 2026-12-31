@@ -1088,3 +1088,17 @@ tree green and the public API usable.
       and running the line again prices the loan on the new curve
 - [x] The README's transcript is replayed through the shell by a test and
       compared line for line
+
+## Phase 59 — The indexed schedule in the evidence table
+
+- [x] A twelfth row: a 360-month floating loan on a seeded index that is
+      floored 97 times and capped 13, against a period-by-period walk that
+      re-prices the payment at each reset and knows nothing about steps,
+      agreeing below 1e-14 of the principal
+- [x] The same row reports that reading the floor on the all-in rate instead
+      charges 12% less interest on that curve, and it fails unless the floor
+      and the cap each bind somewhere, since a curve that never reaches them
+      cannot tell where they sit
+- [x] Moving the floor in the library onto the all-in rate fails the row; the
+      walk and the seeded curve are tested on their own, including that the
+      two floor readings agree exactly on a curve that never reaches the floor
