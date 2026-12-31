@@ -1922,10 +1922,10 @@ than a wait.
   just gone at the old one, and which of the two the row should report is a
   question about the instrument rather than about arithmetic.
 - An indexed rate takes the fixing for the period it resets on. There is no
-  lookback between a fixing and the period it prices, and no limit on how far
-  one reset may move the rate, so a loan that fixes days before its period
-  starts, or an adjustable-rate mortgage with a cap on each adjustment, has
-  to have that applied to the series before it is given.
+  lookback between a fixing and the period it prices, so a loan that fixes
+  days before its period starts has to have its series shifted before it is
+  given. And the adjustment cap is one figure for every reset, where many
+  adjustable-rate mortgages allow a larger first adjustment than later ones.
 
 ## Releasing
 
