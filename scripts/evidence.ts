@@ -559,13 +559,23 @@ export function walkFloatingLoan(
   let balance = pv;
   let payment = 0;
   let interest = 0;
+  let rate = Number.NaN;
   for (let period = 1; period <= periods; period++) {
-    const fixing = index.fixings[Math.floor((period - 1) / index.every)]!;
-    const allIn =
-      floorOn === "index"
-        ? Math.max(fixing, floor) + index.margin
-        : Math.max(fixing + index.margin, floor);
-    const rate = Math.min(allIn, cap);
+    const reset = Math.floor((period - 1) / index.every);
+    if ((period - 1) % index.every === 0) {
+      const fixing = index.fixings[reset]!;
+      const allIn =
+        floorOn === "index"
+          ? Math.max(fixing, floor) + index.margin
+          : Math.max(fixing + index.margin, floor);
+      const target = Math.min(allIn, cap);
+      // The move from the rate last charged, limited when a cap says so.
+      const limit = index.adjustmentCap;
+      if (reset === 0 || limit === undefined) rate = target;
+      else if (target - rate > limit) rate += limit;
+      else if (rate - target > limit) rate -= limit;
+      else rate = target;
+    }
     if ((period - 1) % index.every === 0) {
       const left = periods - period + 1;
       payment = rate === 0 ? balance / left : (balance * rate) / (1 - (1 + rate) ** -left);

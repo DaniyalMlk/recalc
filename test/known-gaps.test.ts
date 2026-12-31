@@ -356,12 +356,12 @@ const GAPS: readonly Gap[] = [
   },
   {
     anchor: "An indexed rate takes the fixing for the period it resets on",
-    // Narrowed from "nothing reads an index" once `IndexedRate` did. What is
-    // left is two things a reset could be told and is not: how far back it
-    // fixes, and how far one reset may move.
+    // Narrowed from "nothing reads an index" once `IndexedRate` did, and
+    // again once `adjustmentCap` limited each reset. What is left is how far
+    // back a reset fixes, and a first adjustment allowed more than the rest.
     stillOpen: () =>
-      noMemberNamed("IndexedRate", /lookback|lag|delay|offset|periodicCap|perReset|maxChange|step/i) &&
-      nothingNamed(/lookback|fixingLag|periodicCap/i),
+      noMemberNamed("IndexedRate", /lookback|lag|delay|offset|initial|first/i) &&
+      nothingNamed(/lookback|fixingLag|initialAdjustment|firstAdjustment/i),
   },
 ];
 
@@ -398,7 +398,7 @@ describe("the known-gaps list", () => {
     expect(nothingNamed(/steppedSchedule/)).toBe(false);
     expect(SURFACE.members.get("FormatTable")?.size).toBeGreaterThan(5);
     expect(SURFACE.members.get("RateStep")?.size).toBe(2);
-    expect(SURFACE.members.get("IndexedRate")?.size).toBe(5);
+    expect(SURFACE.members.get("IndexedRate")?.size).toBe(6);
     // And a declaration that is not there proves nothing, rather than
     // satisfying a check by being absent.
     expect(noMemberNamed("NoSuchDeclaration", /anything/)).toBe(false);

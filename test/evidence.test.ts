@@ -131,6 +131,25 @@ describe("the floating-loan row's own machinery", () => {
     expect(walked.interest).toBeCloseTo(-schedule.totalInterest, 6);
   });
 
+  it("limits each move as the library does when there is an adjustment cap", () => {
+    const index: IndexedRate = {
+      fixings: wanderingIndex(360, 5),
+      margin: 0.015 / 12,
+      every: 6,
+      indexFloor: 0,
+      adjustmentCap: 0.001 / 12,
+    };
+    const schedule = indexedSchedule({ nper: 360, pv: 100_000, fv: 0, type: 0 }, index);
+    const walked = walkFloatingLoan(100_000, 360, index, "index");
+    const { adjustmentCap: _limit, ...uncapped } = index;
+    const unlimited = walkFloatingLoan(100_000, 360, uncapped, "index");
+    schedule.periods.forEach((row, i) => {
+      expect(Math.abs(row.closing - walked.closing[i]!)).toBeLessThan(1e-8);
+    });
+    // And the cap binds on this curve, or the agreement would show nothing.
+    expect(Math.abs(unlimited.interest - walked.interest)).toBeGreaterThan(1);
+  });
+
   it("finds no difference between the two floor readings when the floor never binds", () => {
     // The contrast the row quotes comes from the curve crossing the floor; on
     // one that stays above it the two readings are the same loan.

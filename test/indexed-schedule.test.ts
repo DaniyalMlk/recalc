@@ -150,6 +150,68 @@ describe("indexedSteps", () => {
   });
 });
 
+describe("the adjustment cap", () => {
+  it("measures each move from the rate charged, not from the index", () => {
+    const { rate, steps } = indexedSteps(3, {
+      fixings: [0.01, 0.05, 0],
+      margin: 0,
+      every: 1,
+      adjustmentCap: 0.01,
+    });
+    expect(rate).toBe(0.01);
+    // Up by the cap to 0.02, then down by the cap from 0.02 to 0.01. Applying
+    // the cap to the series beforehand would measure the second move from the
+    // uncapped 0.05 and charge 0.04, which is why it is not done that way.
+    expect(steps).toEqual([
+      { from: 2, rate: 0.01 + 0.01 },
+      { from: 3, rate: 0.01 + 0.01 - 0.01 },
+    ]);
+  });
+
+  it("closes a gap over successive resets", () => {
+    const { steps } = indexedSteps(4, {
+      fixings: [0.01, 0.05, 0.05, 0.05],
+      margin: 0,
+      every: 1,
+      adjustmentCap: 0.01,
+    });
+    expect(steps.map((step) => step.rate)).toEqual([0.01 + 0.01, 0.01 + 0.01 + 0.01, 0.01 + 0.01 + 0.01 + 0.01]);
+  });
+
+  it("leaves a move inside the cap alone", () => {
+    const capped = indexedSteps(3, { fixings: [0.01, 0.015, 0.012], margin: 0.002, every: 1, adjustmentCap: 0.01 });
+    const bare = indexedSteps(3, { fixings: [0.01, 0.015, 0.012], margin: 0.002, every: 1 });
+    expect(capped).toEqual(bare);
+  });
+
+  it("keeps every rate within the floor and the lifetime cap, over five curves", () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const index: IndexedRate = {
+        fixings: curve(seed, 30).map((rate) => rate * 3 - 0.02 / 12),
+        margin: 0.01 / 12,
+        every: 12,
+        indexFloor: 0,
+        rateCap: 0.07 / 12,
+        adjustmentCap: 0.01 / 12,
+      };
+      const { rate, steps } = indexedSteps(360, index);
+      let previous = rate;
+      for (const charged of [rate, ...steps.map((step) => step.rate)]) {
+        expect(charged).toBeGreaterThanOrEqual(0 + 0.01 / 12);
+        expect(charged).toBeLessThanOrEqual(0.07 / 12);
+        expect(Math.abs(charged - previous)).toBeLessThanOrEqual(0.01 / 12 + 1e-18);
+        previous = charged;
+      }
+    }
+  });
+
+  it.each([0, -0.001, Number.NaN, Infinity])("refuses a cap of %s", (cap) => {
+    expect(() =>
+      indexedSteps(2, { fixings: [0.01, 0.02], margin: 0, every: 1, adjustmentCap: cap }),
+    ).toThrow(/adjustment cap is a finite amount above zero/);
+  });
+});
+
 describe("indexedSchedule", () => {
   it("is the stepped schedule of the steps it implies, row for row", () => {
     const index: IndexedRate = { fixings: curve(11, 30), margin: 0.0225 / 12, every: 12 };
@@ -205,12 +267,26 @@ describe("against a walk that knows nothing about steps", () => {
     const closing: number[] = [];
     let balance = pv;
     let payment = 0;
+    let charged = Number.NaN;
+    let rate = Number.NaN;
     for (let period = 1; period <= nper; period++) {
       const reset = Math.floor((period - 1) / index.every);
-      let rate = index.fixings[reset]!;
-      if (index.indexFloor !== undefined) rate = Math.max(rate, index.indexFloor);
-      rate += index.margin;
-      if (index.rateCap !== undefined) rate = Math.min(rate, index.rateCap);
+      if ((period - 1) % index.every === 0) {
+        let target = index.fixings[reset]!;
+        if (index.indexFloor !== undefined) target = Math.max(target, index.indexFloor);
+        target += index.margin;
+        if (index.rateCap !== undefined) target = Math.min(target, index.rateCap);
+        const cap = index.adjustmentCap;
+        rate =
+          reset === 0 || cap === undefined
+            ? target
+            : target > charged + cap
+              ? charged + cap
+              : target < charged - cap
+                ? charged - cap
+                : target;
+        charged = rate;
+      }
       if ((period - 1) % index.every === 0) {
         const left = nper - period + 1;
         payment = rate === 0 ? balance / left : (balance * rate) / (1 - (1 + rate) ** -left);
@@ -228,6 +304,8 @@ describe("against a walk that knows nothing about steps", () => {
       every: seed,
       indexFloor: 0.005 / 12,
       rateCap: 0.085 / 12,
+      // Every other seed limits each adjustment, so both paths are walked.
+      ...(seed % 2 === 0 ? {} : { adjustmentCap: 0.001 / 12 }),
     };
     const schedule = indexedSchedule(LOAN, index);
     const walked = walk(LOAN.pv, LOAN.nper, index);
@@ -296,5 +374,42 @@ describe("the README's indexed-loan figures", () => {
     expect(last.from).toBe(37);
     expect(`${(last.rate * 1200).toFixed(2)}%`).toBe("2.75%");
     expect(readme).toContain("is 2.75% in both years");
+  });
+});
+
+describe("the README's adjustment-cap figures", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  const loan = { nper: 60, pv: 500_000, fv: 0, type: 0 } as const;
+  const fixings = [0.053, 0.044, 0.039, 0.036, 0.035].map((r) => r / 12);
+  const margin = 0.0225 / 12;
+  const percent = (periodic: number): string => `${(periodic * 1200).toFixed(2)}%`;
+
+  it("lists the rates charged and the extra interest", () => {
+    const limited = indexedSchedule(loan, { fixings, margin, every: 12, adjustmentCap: 0.005 / 12 });
+    const unlimited = indexedSchedule(loan, { fixings, margin, every: 12 });
+    const rates = limited.segments.map((segment) => percent(segment.rate));
+    expect(rates).toHaveLength(5);
+    expect(readme).toContain(
+      `is charged ${rates.slice(0, -1).join(", ")} and ${rates.at(-1)} and pays ` +
+        `${(unlimited.totalInterest - limited.totalInterest).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} more interest`,
+    );
+  });
+
+  it("states what measuring from the uncapped rate would have charged", () => {
+    // The reading the builder does not take, written out: each move limited
+    // against where the previous reset's uncapped rate was.
+    const cap = 0.005 / 12;
+    const targets = fixings.map((fixing) => fixing + margin);
+    const misread = targets.map((target, k) =>
+      k === 0 ? target : Math.min(targets[k - 1]! + cap, Math.max(targets[k - 1]! - cap, target)),
+    );
+    const limited = indexedSchedule(loan, { fixings, margin, every: 12, adjustmentCap: cap });
+    const charged = limited.segments.map((segment) => segment.rate);
+    const drop = ((charged[1]! - misread[2]!) * 1200).toFixed(2);
+    expect(readme).toContain(
+      `would have charged ${percent(misread[2]!)} in the third year, ${drop} points below the ${percent(charged[1]!)} charged in the second`,
+    );
+    // And that drop is past the cap, which is the point of the sentence.
+    expect(charged[1]! - misread[2]!).toBeGreaterThan(cap);
   });
 });
