@@ -542,7 +542,14 @@ three to five, `indexFloor: 0.005 / 12` reads the last two as 0.5%, the rate
 is 2.75% in both years, and the loan has four segments rather than five. A
 reset that leaves the all-in rate where it was is not a step, so segments
 count rate changes. A cap, `rateCap`, bounds the all-in rate rather than the
-index. Payments in advance are refused for an indexed loan even when the
+index, and `adjustmentCap` bounds how far one reset may move it, measured from
+the rate charged before rather than from where the index went. On the curve
+above, `adjustmentCap: 0.005 / 12` holds the falls to half a point a year, so
+the loan is charged 7.55%, 7.05%, 6.55%, 6.05% and 5.75% and pays 3,061.70
+more interest than it would unlimited. Measuring each move from the uncapped
+rate instead would have charged 6.15% in the third year, 0.90 points below the
+7.05% charged in the second: a move held back once would have been released
+at the next reset. Payments in advance are refused for an indexed loan even when the
 curve happens to be flat, since whether a loan can be laid out at all should
 not depend on where the index went.
 
@@ -581,8 +588,9 @@ refused by cell, as text and errors are. A block of more than one row and
 column is refused too: it has no single order to read a curve in. A range
 longer than the term is read only as far as the term goes, and the schedule
 says so underneath: over 36 periods the same line ends `3 of the 5 fixings in
-B2:B6 read; the term ends before the rest`. `floor` and `cap` go after the
-term in either order, and an index does not combine with written `then` steps.
+B2:B6 read; the term ends before the rest`. `floor`, `cap` and `adjust` go
+after the term in any order, and an index does not combine with written `then`
+steps.
 
 Payments in advance are a schedule too, read in the order the payment actually
 happens:

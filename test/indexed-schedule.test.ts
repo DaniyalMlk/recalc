@@ -376,3 +376,40 @@ describe("the README's indexed-loan figures", () => {
     expect(readme).toContain("is 2.75% in both years");
   });
 });
+
+describe("the README's adjustment-cap figures", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  const loan = { nper: 60, pv: 500_000, fv: 0, type: 0 } as const;
+  const fixings = [0.053, 0.044, 0.039, 0.036, 0.035].map((r) => r / 12);
+  const margin = 0.0225 / 12;
+  const percent = (periodic: number): string => `${(periodic * 1200).toFixed(2)}%`;
+
+  it("lists the rates charged and the extra interest", () => {
+    const limited = indexedSchedule(loan, { fixings, margin, every: 12, adjustmentCap: 0.005 / 12 });
+    const unlimited = indexedSchedule(loan, { fixings, margin, every: 12 });
+    const rates = limited.segments.map((segment) => percent(segment.rate));
+    expect(rates).toHaveLength(5);
+    expect(readme).toContain(
+      `is charged ${rates.slice(0, -1).join(", ")} and ${rates.at(-1)} and pays ` +
+        `${(unlimited.totalInterest - limited.totalInterest).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} more interest`,
+    );
+  });
+
+  it("states what measuring from the uncapped rate would have charged", () => {
+    // The reading the builder does not take, written out: each move limited
+    // against where the previous reset's uncapped rate was.
+    const cap = 0.005 / 12;
+    const targets = fixings.map((fixing) => fixing + margin);
+    const misread = targets.map((target, k) =>
+      k === 0 ? target : Math.min(targets[k - 1]! + cap, Math.max(targets[k - 1]! - cap, target)),
+    );
+    const limited = indexedSchedule(loan, { fixings, margin, every: 12, adjustmentCap: cap });
+    const charged = limited.segments.map((segment) => segment.rate);
+    const drop = ((charged[1]! - misread[2]!) * 1200).toFixed(2);
+    expect(readme).toContain(
+      `would have charged ${percent(misread[2]!)} in the third year, ${drop} points below the ${percent(charged[1]!)} charged in the second`,
+    );
+    // And that drop is past the cap, which is the point of the sentence.
+    expect(charged[1]! - misread[2]!).toBeGreaterThan(cap);
+  });
+});
