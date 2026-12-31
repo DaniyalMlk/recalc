@@ -135,6 +135,8 @@ export const HELP = `
                             with a balance left at the end
     .amortise 50000 at 5% over 10 into D1
                             write the schedule into the sheet
+    .amortise 500000 at B2:B6 + 2.25%/12 every 12 over 60
+                            a rate that follows the index in B2:B6
 
   ${paint(BOLD, "Scenarios")}
     .scenario Base = B1:B3  capture those cells as they stand
