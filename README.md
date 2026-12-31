@@ -1851,10 +1851,11 @@ than a wait.
   new rate re-amortised, while the interest it settles accrued over the period
   just gone at the old one, and which of the two the row should report is a
   question about the instrument rather than about arithmetic.
-- A rate step has to be written out as a rate and a period. There is no reset
-  off an index and nothing reads a rate curve, so a loan whose rate follows a
-  published series has to have that series turned into steps first, and a
-  schedule cannot be re-run against a different curve.
+- An indexed rate takes the fixing for the period it resets on. There is no
+  lookback between a fixing and the period it prices, and no limit on how far
+  one reset may move the rate, so a loan that fixes days before its period
+  starts, or an adjustable-rate mortgage with a cap on each adjustment, has
+  to have that applied to the series before it is given.
 
 ## Releasing
 
