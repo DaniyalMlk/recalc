@@ -549,7 +549,20 @@ the loan is charged 7.55%, 7.05%, 6.55%, 6.05% and 5.75% and pays 3,061.70
 more interest than it would unlimited. Measuring each move from the uncapped
 rate instead would have charged 6.15% in the third year, 0.90 points below the
 7.05% charged in the second: a move held back once would have been released
-at the next reset. Payments in advance are refused for an indexed loan even when the
+at the next reset.
+
+A hybrid loan holds its opening rate longer than any later one, and often
+allows its first reset a larger move than the rest. `firstReset` says when
+the first reset falls, so `firstReset: 61, every: 12` is a 5/1 loan paid
+monthly, and `firstAdjustmentCap` caps that reset alone, so caps quoted 5/2/5
+are `firstAdjustmentCap: 0.05 / 12, adjustmentCap: 0.02 / 12` with the 5% over
+the life as a `rateCap`. On the curve above, `firstReset: 25` holds 7.55% for
+two years and reads the second fixing at the first reset, so the fifth is
+never reached. With `firstAdjustmentCap: 0.01 / 12` and
+`adjustmentCap: 0.0025 / 12` the first reset falls the whole 0.90 points to
+6.65%, and each after that a quarter of a point, to 6.40% and 6.15%. The loan
+pays 96,314.02 of interest, 6,183.64 more than the one that resets every year,
+and 632.04 of that is the caps. Payments in advance are refused for an indexed loan even when the
 curve happens to be flat, since whether a loan can be laid out at all should
 not depend on where the index went.
 
@@ -588,9 +601,10 @@ refused by cell, as text and errors are. A block of more than one row and
 column is refused too: it has no single order to read a curve in. A range
 longer than the term is read only as far as the term goes, and the schedule
 says so underneath: over 36 periods the same line ends `3 of the 5 fixings in
-B2:B6 read; the term ends before the rest`. `floor`, `cap` and `adjust` go
-after the term in any order, and an index does not combine with written `then`
-steps.
+B2:B6 read; the term ends before the rest`. `floor`, `cap`, `adjust` and
+`first-adjust` go after the term in any order, a first reset is written after
+the interval as `every 12 from 61`, and an index does not combine with written
+`then` steps.
 
 Payments in advance are a schedule too, read in the order the payment actually
 happens:

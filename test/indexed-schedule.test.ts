@@ -540,3 +540,64 @@ describe("the README's adjustment-cap figures", () => {
     expect(charged[1]! - misread[2]!).toBeGreaterThan(cap);
   });
 });
+
+describe("the README's hybrid-loan figures", () => {
+  // The paragraph alone, so a figure quoted elsewhere on the page cannot
+  // satisfy a check meant for this one.
+  const page = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const start = page.indexOf("A hybrid loan holds its opening rate longer");
+  const paragraph = page.slice(start, page.indexOf("\n\n", start)).replace(/\s+/g, " ");
+  const loan = { nper: 60, pv: 500_000, fv: 0, type: 0 } as const;
+  const fixings = [0.053, 0.044, 0.039, 0.036, 0.035].map((r) => r / 12);
+  const margin = 0.0225 / 12;
+  const percent = (periodic: number): string => `${(periodic * 1200).toFixed(2)}%`;
+  const money = (amount: number): string =>
+    amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const hybrid: IndexedRate = {
+    fixings,
+    margin,
+    every: 12,
+    firstReset: 25,
+    firstAdjustmentCap: 0.01 / 12,
+    adjustmentCap: 0.0025 / 12,
+  };
+
+  it("is found", () => {
+    expect(start).toBeGreaterThan(0);
+    expect(paragraph.length).toBeGreaterThan(400);
+  });
+
+  it("says which fixings the two-year hybrid reads", () => {
+    expect(indexedSteps(60, hybrid).fixingsRead).toBe(4);
+    const opening = indexedSchedule(loan, hybrid).segments[0]!;
+    expect(paragraph).toContain(
+      `\`firstReset: 25\` holds ${percent(opening.rate)} for two years and reads the second fixing ` +
+        "at the first reset, so the fifth is never reached.",
+    );
+  });
+
+  it("lists the rates the caps allow", () => {
+    const segments = indexedSchedule(loan, hybrid).segments;
+    expect(segments.map((segment) => segment.from)).toEqual([1, 25, 37, 49]);
+    const [opening, first, second, third] = segments.map((segment) => segment.rate);
+    const fall = ((opening! - first!) * 1200).toFixed(2);
+    expect(paragraph).toContain(
+      `the first reset falls the whole ${fall} points to ${percent(first!)}, and each after ` +
+        `that a quarter of a point, to ${percent(second!)} and ${percent(third!)}.`,
+    );
+    // "The whole" fall: inside the first cap, which is the point of the clause.
+    expect(opening! - first!).toBeLessThan(0.01 / 12);
+  });
+
+  it("states the interest, against yearly resets and against no caps", () => {
+    const capped = indexedSchedule(loan, hybrid);
+    const yearly = indexedSchedule(loan, { fixings, margin, every: 12 });
+    const { firstAdjustmentCap: _first, adjustmentCap: _rest, ...uncapped } = hybrid;
+    const free = indexedSchedule(loan, uncapped);
+    expect(paragraph).toContain(
+      `The loan pays ${money(-capped.totalInterest)} of interest, ` +
+        `${money(yearly.totalInterest - capped.totalInterest)} more than the one that resets every ` +
+        `year, and ${money(free.totalInterest - capped.totalInterest)} of that is the caps.`,
+    );
+  });
+});
