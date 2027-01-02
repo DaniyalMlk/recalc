@@ -50,6 +50,51 @@ describe("reading an index clause", () => {
     expect(parsed.index?.adjust).toBe(0.01 / 12);
   });
 
+  it("reads the first reset after the interval, and the first cap anywhere", () => {
+    for (const line of [
+      "500000 at B2:B6 + 2.25%/12 every 12 from 61 over 360 adjust 2% first-adjust 5%",
+      "500000 at B2:B6 + 2.25%/12 every 12 from 61 over 360 first-adjust 5% adjust 2%",
+      "500000 at B2:B6 + 2.25%/12 every 12 from 61 first-adjust 5% over 360 adjust 2%",
+    ]) {
+      const parsed = parseAmortiseCommand(line);
+      if (typeof parsed === "string") throw new Error(parsed);
+      expect(parsed.periods).toBe(360);
+      expect(parsed.index).toMatchObject({
+        every: 12,
+        firstReset: 61,
+        adjust: 0.02 / 12,
+        firstAdjust: 0.05 / 12,
+      });
+    }
+  });
+
+  it("leaves the first reset and the first cap unset when they are not written", () => {
+    const parsed = parseAmortiseCommand("500000 at B2:B6 + 2.25%/12 every 12 over 60 adjust 1%");
+    if (typeof parsed === "string") throw new Error(parsed);
+    expect(parsed.index?.firstReset).toBeUndefined();
+    expect(parsed.index?.firstAdjust).toBeUndefined();
+  });
+
+  it.each([
+    ["from 1", "not a period for the first reset, 2 or later: 1"],
+    ["from 0", "not a period for the first reset, 2 or later: 0"],
+    ["from 6.5", "not a period for the first reset, 2 or later: 6.5"],
+    ["from soon", "not a period for the first reset, 2 or later: soon"],
+  ])("refuses a first reset written as %s", (written, message) => {
+    expect(parseAmortiseCommand(`500000 at B2:B6 + 2.25%/12 every 12 ${written} over 60`)).toBe(
+      message,
+    );
+  });
+
+  it("refuses a first cap that is not a rate, or that has no index to cap", () => {
+    expect(
+      parseAmortiseCommand("500000 at B2:B6 + 2.25%/12 every 12 over 60 first-adjust lots"),
+    ).toBe("not a rate for the first adjustment cap");
+    expect(parseAmortiseCommand("500000 at 5%/12 over 60 first-adjust 2%")).toBe(
+      "a floor, a cap and an adjustment cap belong to a rate that follows an index",
+    );
+  });
+
   it("reads a margin below the index, and a loan with one payment a year", () => {
     const parsed = parseAmortiseCommand("1000 at A1:A3 - 0.5% every 1 over 3");
     if (typeof parsed === "string") throw new Error(parsed);
@@ -166,6 +211,36 @@ describe("the command against the sheet", () => {
     });
     // 5.3% to 4.4% is a fall of 0.9 points, so the second year is held at 0.5.
     expect(limited.segments[1]!.rate).toBe(limited.segments[0]!.rate - 0.005 / 12);
+  });
+
+  it("holds the opening rate to the first reset and caps that reset apart", () => {
+    const book = bookWithCurve();
+    amortiseCommand(
+      book,
+      "500000 at B2:B6 + 2.25%/12 every 12 from 25 over 60 adjust 0.25% first-adjust 0.5% into D1",
+    );
+    const hybrid = indexedSchedule(loan, {
+      ...index,
+      firstReset: 25,
+      adjustmentCap: 0.0025 / 12,
+      firstAdjustmentCap: 0.005 / 12,
+    });
+    hybrid.periods.forEach((row, i) => {
+      expect(book.getValue(`E${i + 2}`)).toBe(row.rate);
+      expect(book.getValue(`J${i + 2}`)).toBe(row.closing);
+    });
+    // Two years at the opening rate, then a fall held to half a point, then
+    // a quarter point a year after that.
+    expect(hybrid.segments.map((segment) => segment.from)).toEqual([1, 25, 37, 49]);
+    expect(hybrid.segments[1]!.rate).toBe(hybrid.segments[0]!.rate - 0.005 / 12);
+    expect(hybrid.segments[2]!.rate).toBe(hybrid.segments[1]!.rate - 0.0025 / 12);
+  });
+
+  it("says how many fixings a hybrid loan needs when the range is short", () => {
+    const book = bookWithCurve([0.05, 0.04]);
+    expect(amortiseCommand(book, "500000 at B2:B3 + 2%/12 every 12 from 25 over 60")).toBe(
+      "  a loan of 60 periods first resetting at period 25 and then every 12 needs 4 fixings and was given 2",
+    );
   });
 
   it.each<[string, (book: Workbook) => void, RegExp]>([

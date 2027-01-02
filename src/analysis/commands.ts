@@ -341,14 +341,18 @@ function renderTwoWay(table: TwoWayTable, ink: Ink): string {
 const AMORTISE_USAGE =
   "usage: .amortise 250000 at 5.5%/12 over 360 " +
   "[then 7% from 121] [in advance] [balloon 100000] [into D1], " +
-  "or at B2:B31 + 2.25%/12 every 12 [floor 0.5%] [cap 9%] [adjust 2%] for a rate that follows an index";
+  "or at B2:B31 + 2.25%/12 every 12 [from 61] [floor 0.5%] [cap 9%] [adjust 2%] " +
+  "[first-adjust 5%] for a rate that follows an index";
 
 const CELL = String.raw`\$?[A-Za-z]{1,3}\$?[0-9]{1,7}`;
 
-/** `at B2:B31 + 2.25%/12 every 12`, the margin signed, the divisor optional. */
+/**
+ * `at B2:B31 + 2.25%/12 every 12 from 61`: the margin signed, the divisor
+ * optional, and the period of the first reset optional after the interval.
+ */
 const INDEX_CLAUSE = new RegExp(
   String.raw`\s+at\s+(${CELL}:${CELL})\s*([+-])\s*([0-9.]+%?)` +
-    String.raw`(?:\s*\/\s*(\S+?))?\s+every\s+(\S+)`,
+    String.raw`(?:\s*\/\s*(\S+?))?\s+every\s+(\S+)(?:\s+from\s+(\S+))?`,
   "i",
 );
 
@@ -361,9 +365,11 @@ interface IndexClause {
   readonly margin: number;
   readonly perYear: number;
   readonly every: number;
+  readonly firstReset: number | undefined;
   readonly floor: number | undefined;
   readonly cap: number | undefined;
   readonly adjust: number | undefined;
+  readonly firstAdjust: number | undefined;
 }
 
 interface AmortiseCommand {
@@ -450,6 +456,10 @@ export function parseAmortiseCommand(tail: string): AmortiseCommand | string {
     rest = rest.slice(0, found.index) + rest.slice(found.index + found[0].length);
     return rate_(found[1]!);
   };
+  // Lifted out before `adjust`, though `adjust` could not match inside it:
+  // the pattern wants a space before the word, and here there is a hyphen.
+  const firstAdjustQuoted = bound("first-adjust");
+  if (firstAdjustQuoted === null) return "not a rate for the first adjustment cap";
   const floorQuoted = bound("floor");
   if (floorQuoted === null) return "not a rate for the floor";
   const capQuoted = bound("cap");
@@ -457,7 +467,7 @@ export function parseAmortiseCommand(tail: string): AmortiseCommand | string {
   const adjustQuoted = bound("adjust");
   if (adjustQuoted === null) return "not a rate for the adjustment cap";
 
-  let indexQuoted: Omit<IndexClause, "floor" | "cap" | "adjust"> | undefined;
+  let indexQuoted: Omit<IndexClause, "floor" | "cap" | "adjust" | "firstAdjust"> | undefined;
   const indexMatch = INDEX_CLAUSE.exec(rest);
   if (indexMatch !== null) {
     let range: RangeRef;
@@ -480,11 +490,19 @@ export function parseAmortiseCommand(tail: string): AmortiseCommand | string {
     if (!Number.isInteger(every) || every < 1) {
       return `not a number of periods between resets: ${indexMatch[5]}`;
     }
+    let firstReset: number | undefined;
+    if (indexMatch[6] !== undefined) {
+      firstReset = Number(indexMatch[6]);
+      if (!Number.isInteger(firstReset) || firstReset < 2) {
+        return `not a period for the first reset, 2 or later: ${indexMatch[6]}`;
+      }
+    }
     indexQuoted = {
       range,
       margin: (indexMatch[2] === "-" ? -margin : margin) / perYear,
       perYear,
       every,
+      firstReset,
     };
     rest =
       rest.slice(0, indexMatch.index) +
@@ -495,7 +513,10 @@ export function parseAmortiseCommand(tail: string): AmortiseCommand | string {
 
   if (
     indexQuoted === undefined &&
-    (floorQuoted !== undefined || capQuoted !== undefined || adjustQuoted !== undefined)
+    (floorQuoted !== undefined ||
+      capQuoted !== undefined ||
+      adjustQuoted !== undefined ||
+      firstAdjustQuoted !== undefined)
   ) {
     return "a floor, a cap and an adjustment cap belong to a rate that follows an index";
   }
@@ -535,6 +556,7 @@ export function parseAmortiseCommand(tail: string): AmortiseCommand | string {
         floor: floorQuoted === undefined ? undefined : floorQuoted / perYear,
         cap: capQuoted === undefined ? undefined : capQuoted / perYear,
         adjust: adjustQuoted === undefined ? undefined : adjustQuoted / perYear,
+        firstAdjust: firstAdjustQuoted === undefined ? undefined : firstAdjustQuoted / perYear,
       },
     };
   }
@@ -649,9 +671,13 @@ export function amortiseCommand(
         fixings,
         margin: clause.margin,
         every: clause.every,
+        ...(clause.firstReset === undefined ? {} : { firstReset: clause.firstReset }),
         ...(clause.floor === undefined ? {} : { indexFloor: clause.floor }),
         ...(clause.cap === undefined ? {} : { rateCap: clause.cap }),
         ...(clause.adjust === undefined ? {} : { adjustmentCap: clause.adjust }),
+        ...(clause.firstAdjust === undefined
+          ? {}
+          : { firstAdjustmentCap: clause.firstAdjust }),
       };
       schedule = indexedSchedule(
         { nper: terms.nper, pv: terms.pv, fv: terms.fv, type: terms.type },
