@@ -377,15 +377,22 @@ export function steppedSchedule(
 export interface IndexedRate {
   /**
    * The index at each reset, in order. The first sets the rate from period 1,
-   * the second from period `1 + every`, and so on. Fixings past the last
-   * reset the term reaches are not read, so one curve can price loans of
-   * several terms.
+   * the second from `firstReset`, and each after that `every` periods on.
+   * Fixings past the last reset the term reaches are not read, so one curve
+   * can price loans of several terms.
    */
   readonly fixings: readonly number[];
   /** Added to every fixing. */
   readonly margin: number;
   /** Periods between resets: 1 resets every period, 12 once a year monthly. */
   readonly every: number;
+  /**
+   * The period the first reset takes effect from, `1 + every` unless given.
+   * A hybrid loan holds its opening rate longer than it holds any later one:
+   * a 5/1 adjustable-rate mortgage paid monthly first resets at period 61 and
+   * then every 12, which is `firstReset: 61, every: 12`.
+   */
+  readonly firstReset?: number;
   /**
    * The lowest the index is read as, before the margin is added. Loan floors
    * are written on the index, so a margin is always earned on top of one.
@@ -398,6 +405,15 @@ export interface IndexedRate {
    * from the rate charged before it rather than from where the index went.
    */
   readonly adjustmentCap?: number;
+  /**
+   * The most the first reset may move the rate, in place of `adjustmentCap`
+   * for that reset alone. Loans that hold a fixed rate for years commonly
+   * allow a larger first move than later ones, since the index has had longer
+   * to travel: caps quoted 5/2/5 are 5% on the first reset, 2% on each after
+   * and 5% over the life. Without `adjustmentCap`, only the first reset is
+   * capped.
+   */
+  readonly firstAdjustmentCap?: number;
 }
 
 /** What an indexed rate comes to: the opening rate and the changes from it. */
@@ -417,10 +433,18 @@ export interface IndexedSteps {
  * counting segments to count rate changes would count it.
  */
 export function indexedSteps(count: number, index: IndexedRate): IndexedSteps {
-  const { fixings, margin, every, indexFloor, rateCap, adjustmentCap } = index;
+  const { fixings, margin, every, indexFloor, rateCap, adjustmentCap, firstAdjustmentCap } =
+    index;
   if (!Number.isInteger(every) || every < 1) {
     throw new ScheduleError(
       `an index resets every whole number of periods, one or more, not ${every}`,
+    );
+  }
+  const firstReset = index.firstReset ?? 1 + every;
+  if (!Number.isInteger(firstReset) || firstReset < 2) {
+    throw new ScheduleError(
+      `the first reset is a whole period after the first, 2 or later, not ${firstReset}; ` +
+        "period 1 is where the opening rate starts",
     );
   }
   if (!Number.isFinite(margin)) {
@@ -432,11 +456,16 @@ export function indexedSteps(count: number, index: IndexedRate): IndexedSteps {
   if (rateCap !== undefined && !Number.isFinite(rateCap)) {
     throw new ScheduleError("the rate cap must be a finite number");
   }
-  if (adjustmentCap !== undefined && !(Number.isFinite(adjustmentCap) && adjustmentCap > 0)) {
-    throw new ScheduleError(
-      `an adjustment cap is a finite amount above zero, not ${adjustmentCap}; ` +
-        "a cap of zero is a fixed rate, and is written as one",
-    );
+  for (const [cap, name] of [
+    [adjustmentCap, "an adjustment cap"],
+    [firstAdjustmentCap, "a first adjustment cap"],
+  ] as const) {
+    if (cap !== undefined && !(Number.isFinite(cap) && cap > 0)) {
+      throw new ScheduleError(
+        `${name} is a finite amount above zero, not ${cap}; ` +
+          "a cap of zero is a fixed rate, and is written as one",
+      );
+    }
   }
   if (
     indexFloor !== undefined &&
@@ -448,10 +477,19 @@ export function indexedSteps(count: number, index: IndexedRate): IndexedSteps {
         `the rate cap, ${rateCap}, so no fixing could satisfy both`,
     );
   }
-  const needed = Math.ceil(count / every);
+  // The opening fixing, then one for every reset the term reaches: the first
+  // at `firstReset` if the term gets that far, and one more every `every`
+  // periods after it up to the last period.
+  const resetsReached =
+    firstReset > count ? 0 : 1 + Math.floor((count - firstReset) / every);
+  const needed = 1 + resetsReached;
   if (fixings.length < needed) {
+    const schedule =
+      index.firstReset === undefined
+        ? `resetting every ${every}`
+        : `first resetting at period ${firstReset} and then every ${every}`;
     throw new ScheduleError(
-      `a loan of ${count} periods resetting every ${every} needs ${needed} ` +
+      `a loan of ${count} periods ${schedule} needs ${needed} ` +
         `fixings and was given ${fixings.length}`,
     );
   }
@@ -469,17 +507,16 @@ export function indexedSteps(count: number, index: IndexedRate): IndexedSteps {
   // before. Both ends of that clamp already lie within the floor and the
   // lifetime cap, so whatever lands between them does too, and the order the
   // three are applied in cannot put a rate outside either.
-  const adjust = (target: number, previous: number): number =>
-    adjustmentCap === undefined
-      ? target
-      : Math.min(previous + adjustmentCap, Math.max(previous - adjustmentCap, target));
+  const adjust = (target: number, previous: number, cap: number | undefined): number =>
+    cap === undefined ? target : Math.min(previous + cap, Math.max(previous - cap, target));
 
   const rate = allIn(fixings[0]!, 0);
   const steps: RateStep[] = [];
   let previous = rate;
   for (let reset = 1; reset < needed; reset++) {
-    const next = adjust(allIn(fixings[reset]!, reset), previous);
-    if (next !== previous) steps.push({ from: 1 + reset * every, rate: next });
+    const cap = reset === 1 && firstAdjustmentCap !== undefined ? firstAdjustmentCap : adjustmentCap;
+    const next = adjust(allIn(fixings[reset]!, reset), previous, cap);
+    if (next !== previous) steps.push({ from: firstReset + (reset - 1) * every, rate: next });
     previous = next;
   }
   return { rate, steps, fixingsRead: needed };

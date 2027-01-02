@@ -212,6 +212,100 @@ describe("the adjustment cap", () => {
   });
 });
 
+describe("a hybrid loan", () => {
+  it("without a first reset reads exactly the fixings and steps it always did", () => {
+    // The old rule was one fixing every `every` periods from period 1. Over
+    // every term to ten years and every interval to fifteen, the default first
+    // reset gives that count, and naming it explicitly changes nothing.
+    const fixings = curve(7, 120);
+    for (let count = 1; count <= 120; count++) {
+      for (let every = 1; every <= 15; every++) {
+        const plain = indexedSteps(count, { fixings, margin: 0.001, every });
+        expect(plain.fixingsRead).toBe(Math.ceil(count / every));
+        const named = indexedSteps(count, { fixings, margin: 0.001, every, firstReset: 1 + every });
+        expect(named).toEqual(plain);
+      }
+    }
+  });
+
+  it("holds the opening rate to the first reset, then resets every interval", () => {
+    // A 5/1 paid monthly over thirty years: fixed for sixty periods, then yearly.
+    const fixings = Array.from({ length: 30 }, (_, k) => (0.03 + 0.001 * k) / 12);
+    const { rate, steps, fixingsRead } = indexedSteps(360, {
+      fixings,
+      margin: 0.0275 / 12,
+      every: 12,
+      firstReset: 61,
+    });
+    expect(rate).toBe(fixings[0]! + 0.0275 / 12);
+    expect(fixingsRead).toBe(26);
+    expect(steps.map((step) => step.from)).toEqual(
+      Array.from({ length: 25 }, (_, k) => 61 + 12 * k),
+    );
+    expect(steps[0]!.rate).toBe(fixings[1]! + 0.0275 / 12);
+  });
+
+  it("reads one fixing when the first reset falls after the term", () => {
+    const result = indexedSteps(60, { fixings: [0.01], margin: 0, every: 12, firstReset: 61 });
+    expect(result).toEqual({ rate: 0.01, steps: [], fixingsRead: 1 });
+  });
+
+  it("caps the first reset by its own cap and the rest by the periodic one", () => {
+    // 5/2/5 caps, as periodic amounts: the index jumps four points at the
+    // first reset and stays there.
+    const { steps } = indexedSteps(48, {
+      fixings: [0.02, 0.06, 0.06, 0.06],
+      margin: 0,
+      every: 12,
+      firstReset: 13,
+      firstAdjustmentCap: 0.03,
+      adjustmentCap: 0.005,
+    });
+    expect(steps).toEqual([
+      { from: 13, rate: Math.min(0.02 + 0.03, Math.max(0.02 - 0.03, 0.06)) },
+      { from: 25, rate: 0.02 + 0.03 + 0.005 },
+      { from: 37, rate: 0.06 },
+    ]);
+  });
+
+  it("with a first cap alone, caps only the first reset", () => {
+    const { steps } = indexedSteps(36, {
+      fixings: [0.02, 0.06, 0.09],
+      margin: 0,
+      every: 12,
+      firstAdjustmentCap: 0.01,
+    });
+    expect(steps).toEqual([
+      { from: 13, rate: 0.02 + 0.01 },
+      { from: 25, rate: 0.09 },
+    ]);
+  });
+
+  it("refuses a first reset that is not a whole period after the first", () => {
+    for (const firstReset of [1, 0, -12, 2.5, Number.NaN]) {
+      expect(() =>
+        indexedSteps(12, { fixings: [0.01, 0.02], margin: 0, every: 12, firstReset }),
+      ).toThrow(/the first reset is a whole period after the first, 2 or later/);
+    }
+  });
+
+  it("refuses a first adjustment cap that is not above zero", () => {
+    for (const firstAdjustmentCap of [0, -0.01, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        indexedSteps(24, { fixings: [0.01, 0.02], margin: 0, every: 12, firstAdjustmentCap }),
+      ).toThrow(/a first adjustment cap is a finite amount above zero/);
+    }
+  });
+
+  it("names the first reset when it says how many fixings a loan needs", () => {
+    expect(() =>
+      indexedSteps(360, { fixings: [0.01, 0.02], margin: 0, every: 12, firstReset: 61 }),
+    ).toThrow(
+      "a loan of 360 periods first resetting at period 61 and then every 12 needs 26 fixings and was given 2",
+    );
+  });
+});
+
 describe("indexedSchedule", () => {
   it("is the stepped schedule of the steps it implies, row for row", () => {
     const index: IndexedRate = { fixings: curve(11, 30), margin: 0.0225 / 12, every: 12 };
@@ -269,14 +363,23 @@ describe("against a walk that knows nothing about steps", () => {
     let payment = 0;
     let charged = Number.NaN;
     let rate = Number.NaN;
+    const first = index.firstReset ?? 1 + index.every;
+    let reset = -1;
     for (let period = 1; period <= nper; period++) {
-      const reset = Math.floor((period - 1) / index.every);
-      if ((period - 1) % index.every === 0) {
+      // Period 1 opens the loan; after it, resets fall on the first reset
+      // and every `every` periods from there.
+      const resets =
+        period === 1 || (period >= first && (period - first) % index.every === 0);
+      if (resets) {
+        reset++;
         let target = index.fixings[reset]!;
         if (index.indexFloor !== undefined) target = Math.max(target, index.indexFloor);
         target += index.margin;
         if (index.rateCap !== undefined) target = Math.min(target, index.rateCap);
-        const cap = index.adjustmentCap;
+        const cap =
+          reset === 1 && index.firstAdjustmentCap !== undefined
+            ? index.firstAdjustmentCap
+            : index.adjustmentCap;
         rate =
           reset === 0 || cap === undefined
             ? target
@@ -286,8 +389,6 @@ describe("against a walk that knows nothing about steps", () => {
                 ? charged - cap
                 : target;
         charged = rate;
-      }
-      if ((period - 1) % index.every === 0) {
         const left = nper - period + 1;
         payment = rate === 0 ? balance / left : (balance * rate) / (1 - (1 + rate) ** -left);
       }
@@ -317,6 +418,32 @@ describe("against a walk that knows nothing about steps", () => {
     expect(worst).toBeLessThan(1e-6);
     expect(worst).toBeGreaterThan(0);
   });
+
+  it.each([1, 2, 3, 4, 5])(
+    "agrees on a hybrid loan with a first cap apart from the rest, seed %i",
+    (seed) => {
+      const index: IndexedRate = {
+        fixings: curve(seed + 10, 360),
+        margin: 0.0225 / 12,
+        every: 12,
+        firstReset: 1 + 12 * seed,
+        rateCap: 0.1 / 12,
+        // The first cap wider than the rest, as 5/2/5 caps are, on every seed;
+        // the periodic cap on alternate ones, so an uncapped tail is walked too.
+        firstAdjustmentCap: 0.002 / 12,
+        ...(seed % 2 === 0 ? {} : { adjustmentCap: 0.0005 / 12 }),
+      };
+      const schedule = indexedSchedule(LOAN, index);
+      const walked = walk(LOAN.pv, LOAN.nper, index);
+      let worst = 0;
+      schedule.periods.forEach((row, i) => {
+        worst = Math.max(worst, Math.abs(row.closing - walked[i]!));
+      });
+      expect(schedule.segments.length).toBeGreaterThan(1);
+      expect(worst).toBeLessThan(1e-6);
+      expect(worst).toBeGreaterThan(0);
+    },
+  );
 
   it("charges more interest on every fixing raised, for five curves", () => {
     for (const seed of [1, 2, 3, 4, 5]) {
