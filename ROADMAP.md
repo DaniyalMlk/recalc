@@ -1118,3 +1118,22 @@ tree green and the public API usable.
       apply the cap on their own, and are shown to fail when they ignore it
 - [x] The known-gaps line narrowed again: no lookback, and one cap for every
       adjustment where many adjustable-rate mortgages allow a larger first one
+
+## Phase 61 — A hybrid indexed loan
+
+- [x] `firstReset` names the period the first reset takes effect from, so a
+      loan can hold its opening rate longer than any later one: a 5/1 paid
+      monthly is `firstReset: 61, every: 12`. Left out, it is `1 + every`,
+      and over every term to ten years and every interval to fifteen the
+      fixings read and the steps taken are exactly what they were
+- [x] `firstAdjustmentCap` caps the first reset on its own, with
+      `adjustmentCap` for the rest, as caps quoted 5/2/5 do; given alone it
+      caps only the first reset
+- [x] `every 12 from 61` and `first-adjust 5%` in the shell clause; a first
+      reset that is not a whole period after the first is refused by name,
+      and a short range names the first reset in the count it asks for
+- [x] The period-by-period walk learns both and agrees on five hybrid curves;
+      moving a reset off its period, reading the first cap as the periodic
+      one, or counting fixings the old way each fails
+- [x] The known-gaps line narrowed to a lookback and an opening rate that is
+      not a fixing, and the README's hybrid figures pinned to their paragraph
