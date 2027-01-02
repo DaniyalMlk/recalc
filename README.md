@@ -1932,8 +1932,9 @@ than a wait.
 - An indexed rate takes the fixing for the period it resets on. There is no
   lookback between a fixing and the period it prices, so a loan that fixes
   days before its period starts has to have its series shifted before it is
-  given. And the adjustment cap is one figure for every reset, where many
-  adjustable-rate mortgages allow a larger first adjustment than later ones.
+  given. And the opening rate is the first fixing plus the margin, so a loan
+  that opens on a quoted rate below the index, as many hybrid loans do, has to
+  write that rate as a fixing less the margin.
 
 ## Releasing
 
